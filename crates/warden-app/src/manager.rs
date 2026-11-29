@@ -458,6 +458,23 @@ impl WindowManager {
         projects
     }
 
+    /// Project tab `project` as its owning window holds it — the first window in window order
+    /// whose registry holds it ([`Registry::holds_tab`]), as [`rex_projects`](Self::rex_projects)
+    /// takes it: that window's label, the tab's main-pane spec and its title.
+    pub fn project_spec(&self, project: &str) -> Option<(String, TabSpec, String)> {
+        self.labels_in_order().into_iter().find_map(|l| {
+            let r = &self.windows[l].registry;
+            if !r.holds_tab(project) {
+                return None;
+            }
+            Some((
+                l.clone(),
+                r.spec_of(project)?.clone(),
+                r.tab_title(project)?,
+            ))
+        })
+    }
+
     /// Whether any open window shows the All Agents row.
     pub fn has_all_agents(&self) -> bool {
         self.windows
@@ -2207,6 +2224,36 @@ mod tests {
             m.session.get("w").is_some(),
             "a configured window still records"
         );
+    }
+
+    #[test]
+    fn project_spec_takes_the_first_window_holding_it() {
+        let mut m = WindowManager::new();
+        let c = config("[[window]]\ntitle = \"a\"\n\n[[window]]\ntitle = \"b\"\n");
+        m.adopt(c.clone(), c);
+        for (label, title) in [("zb", "b"), ("za", "a"), ("zc", "c")] {
+            let mut reg = Registry::new(std::ptr::null_mut(), INITIAL_RECT);
+            if title != "c" {
+                let mut p = tab_spec("p", "/tmp/p");
+                p.title = format!("P in {title}");
+                let _ = reg.add(&p, false);
+            }
+            let mut ws = window_state(reg, None);
+            ws.title = title.into();
+            m.windows.insert(label.into(), ws);
+        }
+        let (owner, spec, title) = m.project_spec("p").unwrap();
+        assert_eq!(owner, "za");
+        assert_eq!(spec.id, "p");
+        assert_eq!(title, "P in a");
+        assert!(m.project_spec("nope").is_none());
+        // A placeholder isn't the project's holder: the window it moved to is.
+        m.windows
+            .get_mut("za")
+            .unwrap()
+            .registry
+            .stand_placeholder("p");
+        assert_eq!(m.project_spec("p").unwrap().0, "zb");
     }
 
     #[test]

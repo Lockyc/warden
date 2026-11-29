@@ -580,13 +580,6 @@ impl Column {
 
     /// The All Agents tab's view of `project`'s scratch column: `project`'s column spec under its
     /// own surface key ([`all_agents_column_id`]), on `project`'s column session.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "the All Agents tab's column lands in its own change"
-        )
-    )]
     fn for_project(project: &TabSpec) -> Column {
         let mut spec = secondary_spec(project, &project.id);
         spec.id = all_agents_column_id(&project.id);
@@ -1363,8 +1356,51 @@ impl Registry {
             return Ok(());
         }
         let spawned = self.spawn_agent(idx, key);
-        self.show_active();
+        // A pane that was blank had no column beside it yet.
+        if let Err(e) = self.show_column(idx) {
+            log::error!("column spawn failed for tab {ALL_AGENTS_TITLE:?}: {e}");
+        }
         spawned.map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// Give the All Agents tab the scratch column of `project`, the shown agent's project, titled
+    /// `title`: its own surfaces on `project`'s column session ([`Column::for_project`]), with
+    /// `project`'s split mirrored onto the tab's stand-in spec, so its layout and its column's
+    /// stack are `project`'s. The same project keeps its column, surfaces and all; another
+    /// project's is replaced. `None`, or a project with no split, drops the column, closing its
+    /// surfaces. Beside a live main pane the column comes up now. No-op without an All Agents tab.
+    pub fn set_all_agents_column(&mut self, project: Option<&TabSpec>, title: &str) {
+        let Some(idx) = self.tabs.iter().position(TabEntry::is_all_agents) else {
+            return;
+        };
+        let Some(p) = project.filter(|p| p.split.is_some()) else {
+            self.drop_all_agents_column(idx);
+            return;
+        };
+        let t = &mut self.tabs[idx];
+        t.primary.spec.split = p.split.clone();
+        let pane_key = secondary_id(&p.id);
+        if let Some(c) = t.column.as_mut().filter(|c| c.pane_key == pane_key) {
+            c.spec.title = title.to_owned();
+            return;
+        }
+        if let Some(mut old) = t.column.take() {
+            old.close_live();
+        }
+        t.focused = PaneIdx::Primary;
+        let mut column = Column::for_project(p);
+        column.spec.title = title.to_owned();
+        t.column = Some(column);
+        if let Err(e) = self.show_column(idx) {
+            log::error!("column spawn failed for tab {ALL_AGENTS_TITLE:?}: {e}");
+        }
+    }
+
+    /// Take the All Agents tab (at `idx`) its column and mirrored split away, closing the
+    /// column's surfaces.
+    fn drop_all_agents_column(&mut self, idx: usize) {
+        self.tabs[idx].primary.spec.split = None;
+        self.close_column(ALL_AGENTS_ID);
     }
 
     /// Follow the combined list's awake agents, `awake` in its order: close every All Agents slot
@@ -1392,6 +1428,8 @@ impl Registry {
             return None;
         }
         pane.selected = None;
+        // The column is the shown agent's project's; a blank pane has none.
+        self.drop_all_agents_column(idx);
         let order = if order.contains(&shown) { order } else { slots };
         let at = order.iter().position(|k| *k == shown)?;
         let still = |k: &&String| awake.contains(k);
@@ -1443,17 +1481,18 @@ impl Registry {
     ///
     /// Returns whether the tab is split now. An unclaimed Rex session's tab never is: its pane
     /// attaches the session it lists, and a second pane would have to make a session of its own.
-    /// Nor is the All Agents tab, which has no project for a column to run in.
+    /// Nor does the All Agents tab gain one here: its column is its shown agent's project's
+    /// ([`set_all_agents_column`](Self::set_all_agents_column)), so this only answers whether it
+    /// has one.
     pub fn split(&mut self, id: &str) -> bool {
-        let Some(t) = self
-            .tabs
-            .iter_mut()
-            .find(|t| t.id == id && !t.is_all_agents())
-        else {
+        let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return false;
         };
         if t.column.is_some() {
             return true;
+        }
+        if t.is_all_agents() {
+            return false;
         }
         let p = &t.primary.spec;
         if crate::rex::unclaimed::is_unclaimed(&p.id, &p.dir, p.server.as_deref()) {
@@ -2445,10 +2484,17 @@ impl Registry {
     fn ensure_column(&mut self, idx: usize) -> Result<bool, SurfaceError> {
         let stack = stack_of(&self.tabs[idx].primary.spec);
         let tab = &mut self.tabs[idx];
-        let label = session_label(&tab.title, PaneIdx::Block(0));
+        let all_agents = tab.is_all_agents();
         let Some(column) = tab.column.as_mut() else {
             return Ok(false);
         };
+        // The All Agents tab's column is its project's session, under the project's title.
+        let title = if all_agents {
+            &column.spec.title
+        } else {
+            &tab.title
+        };
+        let label = session_label(title, PaneIdx::Block(0));
         if let (Some(server), None) = (column.spec.server.clone(), &column.session) {
             if column.rex.opening().is_some() {
                 return Ok(false);
@@ -2573,6 +2619,10 @@ impl Registry {
         }
         if matches!(t.focused, PaneIdx::Block(i) if t.block(i).is_none()) {
             t.focused = PaneIdx::Primary;
+        }
+        // The All Agents pane is blank now, so it has no shown project's column.
+        if t.is_all_agents() {
+            self.drop_all_agents_column(idx);
         }
         // A config split whose shell exited comes back on relaunch — this is the relaunch. Declared
         // cold; the next `activate` spawns it with the primary.
@@ -6166,6 +6216,119 @@ mod tests {
         let mut on = r.columns_on("local", "session:col");
         on.sort();
         assert_eq!(on, ["p", ALL_AGENTS_ID]);
+    }
+
+    /// The All Agents row of `r`'s snapshot.
+    fn all_agents_dto(r: &Registry) -> TabDto {
+        r.tab_dtos()
+            .into_iter()
+            .find(|d| d.id == ALL_AGENTS_ID)
+            .unwrap()
+    }
+
+    #[test]
+    fn all_agents_column_follows_the_shown_project() {
+        let mut r = Registry::new(std::ptr::null_mut(), rect());
+        r.add_all_agents();
+        let mut p = split_rex_spec("p", 2);
+        p.split.as_mut().unwrap().side = warden_config::SplitSide::Left;
+        let q = rex_spec("q", "local");
+        r.set_all_agents_column(Some(&p), "P");
+        r.select_all_agent("p::agent:k1", target("block:k1"))
+            .unwrap();
+        let dto = all_agents_dto(&r);
+        assert!(dto.split);
+        assert!(dto.column.is_some());
+        let layout = dto.split_layout.unwrap();
+        assert_eq!((layout.side, layout.size), ("left", 0.4));
+        assert_eq!(
+            r.split_side(ALL_AGENTS_ID),
+            Some(warden_config::SplitSide::Left)
+        );
+        // The same project keeps its column, session and blocks.
+        r.tabs[0]
+            .column
+            .as_mut()
+            .unwrap()
+            .sync(opened(vec![scratch("w1", &["b1"])]));
+        r.set_all_agents_column(Some(&p), "P");
+        assert_eq!(r.tabs[0].column.as_ref().unwrap().slots().count(), 1);
+
+        r.set_all_agents_column(Some(&q), "Q");
+        r.select_all_agent("q::agent:k2", target("block:k2"))
+            .unwrap();
+        let dto = all_agents_dto(&r);
+        assert!(!dto.split);
+        assert!(dto.column.is_none());
+        assert!(dto.split_layout.is_none());
+
+        r.set_all_agents_column(Some(&p), "P");
+        r.select_all_agent("p::agent:k1", target("block:k1"))
+            .unwrap();
+        let column = all_agents_dto(&r).column;
+        assert!(column.is_some());
+        assert_eq!(
+            r.tabs[0].column.as_ref().unwrap().pane_key,
+            secondary_id("p")
+        );
+        r.set_all_agents_column(None, "");
+        assert!(all_agents_dto(&r).column.is_none());
+        assert!(all_agents_dto(&r).split_layout.is_none());
+    }
+
+    #[test]
+    fn a_project_switch_replaces_the_column() {
+        let mut r = Registry::new(std::ptr::null_mut(), rect());
+        r.add_all_agents();
+        r.set_all_agents_column(Some(&split_rex_spec("p", 1)), "P");
+        r.set_all_agents_column(Some(&split_rex_spec("q", 1)), "Q");
+        let c = r.tabs[0].column.as_ref().unwrap();
+        assert_eq!(c.pane_key, secondary_id("q"));
+        assert_eq!(c.spec.id, all_agents_column_id("q"));
+    }
+
+    #[test]
+    fn all_agents_column_opens_p_session_under_p_title() {
+        let (mut r, asked) = rex_registry();
+        r.add_all_agents();
+        r.set_all_agents_column(Some(&split_rex_spec("p", 2)), "Project P");
+        r.ensure_column(0).unwrap();
+        let req = column_open(&asked);
+        assert_eq!(req.pane_key, secondary_id("p"));
+        assert_eq!(req.label, session_label("Project P", PaneIdx::Block(0)));
+        assert_eq!(req.stack.len(), 2);
+    }
+
+    #[test]
+    fn all_agents_column_goes_with_a_blanked_pane() {
+        let mut r = Registry::new(std::ptr::null_mut(), rect());
+        r.add_all_agents();
+        r.set_all_agents_column(Some(&split_rex_spec("p", 1)), "P");
+        r.select_all_agent("p::agent:k1", target("block:k1"))
+            .unwrap();
+        let awake = ["p::agent:k1".to_string()];
+        assert_eq!(r.retain_all_agents(&awake), None);
+        assert!(all_agents_dto(&r).column.is_some(), "still shown, it stays");
+        assert_eq!(r.retain_all_agents(&[]), None);
+        let dto = all_agents_dto(&r);
+        assert!(dto.column.is_none());
+        assert!(dto.split_layout.is_none());
+        // An unload blanks it too.
+        r.set_all_agents_column(Some(&split_rex_spec("p", 1)), "P");
+        r.select_all_agent("p::agent:k1", target("block:k1"))
+            .unwrap();
+        r.unload(ALL_AGENTS_ID);
+        assert!(all_agents_dto(&r).column.is_none());
+    }
+
+    #[test]
+    fn split_of_all_agents_answers_whether_it_has_a_column() {
+        let mut r = Registry::new(std::ptr::null_mut(), rect());
+        r.add_all_agents();
+        assert!(!r.split(ALL_AGENTS_ID));
+        assert!(r.tabs[0].column.is_none(), "split never makes one");
+        r.set_all_agents_column(Some(&split_rex_spec("p", 1)), "P");
+        assert!(r.split(ALL_AGENTS_ID));
     }
 
     #[test]

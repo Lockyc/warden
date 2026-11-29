@@ -10,7 +10,7 @@ use super::lifecycle::{self, AgentListDto, AgentRowDto, AllAgentsGroupDto};
 use super::spawn::unix_now;
 use super::windows::BlockStatus;
 use super::{lock, RexHub};
-use crate::registry::{agent_key, ALL_AGENTS_ID};
+use crate::registry::{agent_key, split_agent_key, ALL_AGENTS_ID};
 use crate::ManagerState;
 
 /// A project tab the All Agents list draws from, with the title and colour its group shows.
@@ -150,8 +150,10 @@ pub fn emit_all_agents(app: &AppHandle) {
 }
 
 /// Show agent `key` ([`agent_key`]) in window `label`'s All Agents tab, on the block the hub
-/// bound it to ([`RexHub::agent_target`]), and repaint that window (main thread). `Err` when the
-/// agent has no bound block, the window has no All Agents tab, or the surface failed to spawn.
+/// bound it to ([`RexHub::agent_target`]), beside its project's scratch column as the project's
+/// owning window holds it ([`WindowManager::project_spec`](crate::manager::WindowManager::project_spec)),
+/// and repaint that window (main thread). `Err` when the agent has no bound block, the window has
+/// no All Agents tab, or the surface failed to spawn.
 pub fn select(app: &AppHandle, label: &str, key: &str) -> Result<(), String> {
     let target = app
         .try_state::<RexHub>()
@@ -160,7 +162,12 @@ pub fn select(app: &AppHandle, label: &str, key: &str) -> Result<(), String> {
     let shown = {
         let st = app.state::<ManagerState>();
         let mut m = st.lock();
+        let project = split_agent_key(key).and_then(|(p, _)| m.project_spec(p));
         let ws = m.windows.get_mut(label).ok_or("window not found")?;
+        match &project {
+            Some((_, spec, title)) => ws.registry.set_all_agents_column(Some(spec), title),
+            None => ws.registry.set_all_agents_column(None, ""),
+        }
         let shown = ws.registry.select_all_agent(key, target);
         m.record_session(app, label);
         shown
