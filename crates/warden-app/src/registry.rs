@@ -2924,12 +2924,17 @@ impl Registry {
         )
     }
 
-    /// Tab `id`'s Rex column as `(pane key, dir)` — what a new scratch tab opens on — or `None`
-    /// for a tab with no column, a plain one, or a Rex one whose open hasn't landed.
-    pub fn rex_column(&self, id: &str) -> Option<(String, PathBuf)> {
+    /// Tab `id`'s Rex column as `(pane key, dir, server)` — what a new scratch tab opens on — or
+    /// `None` for a tab with no column, a plain one, or a Rex one whose open hasn't landed. The
+    /// server is the column's own, so All Agents names its shown project's.
+    pub fn rex_column(&self, id: &str) -> Option<(String, PathBuf, String)> {
         let t = self.tabs.iter().find(|t| t.id == id)?;
         let column = t.column.as_ref().filter(|c| c.is_rex() && !c.opening())?;
-        Some((column.pane_key.clone(), column.spec.dir.clone()))
+        Some((
+            column.pane_key.clone(),
+            column.spec.dir.clone(),
+            column.spec.server.clone()?,
+        ))
     }
 
     /// Why tab `id`'s Rex column can't take a new scratch tab, split or tab close now: still
@@ -2996,7 +3001,7 @@ impl Registry {
     pub fn empty_rex_column(&self, id: &str) -> Option<(String, PathBuf, Vec<StackPane>)> {
         let t = self.tabs.iter().find(|t| t.id == id)?;
         t.column.as_ref().filter(|c| c.tabs.is_empty())?;
-        let (key, dir) = self.rex_column(id)?;
+        let (key, dir, _) = self.rex_column(id)?;
         Some((key, dir, stack_of(&t.primary.spec)))
     }
 
@@ -5028,7 +5033,11 @@ mod tests {
         let mut r = landed_column(vec![scratch("w1", &["a", "b"]), scratch("w2", &["c"])]);
         assert_eq!(
             r.rex_column("t"),
-            Some(("t::2".to_string(), PathBuf::from("/tmp")))
+            Some((
+                "t::2".to_string(),
+                PathBuf::from("/tmp"),
+                "local".to_string()
+            ))
         );
         assert_eq!(r.rex_column("nope"), None);
         assert_eq!(r.focused_rex_block("t"), None, "the primary has focus");
@@ -6258,6 +6267,11 @@ mod tests {
             Some(ALL_AGENTS_ID)
         );
         assert_eq!(r.locate_key(&key).map(|(t, _, _)| t).as_deref(), Some("p"));
+        assert_eq!(
+            r.rex_column(ALL_AGENTS_ID),
+            Some((secondary_id("p"), PathBuf::from("/tmp"), "local".to_string())),
+            "All Agents acts on p's column session, on p's server"
+        );
         let mut on = r.columns_on("local", "session:col");
         on.sort();
         assert_eq!(on, ["p", ALL_AGENTS_ID]);

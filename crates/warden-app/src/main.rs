@@ -2329,13 +2329,9 @@ fn scratch_run(app: &tauri::AppHandle, label: &str, id: &str, op: ScratchOp) -> 
         let st = app.state::<ManagerState>();
         let mut m = st.lock();
         let reg = &mut m.windows.get_mut(label).ok_or("window not found")?.registry;
-        let (key, dir) = reg
+        let (key, dir, server) = reg
             .rex_column(id)
             .ok_or("this tab has no Rex scratch column")?;
-        let server = reg
-            .spec_of(id)
-            .and_then(|s| s.server.clone())
-            .unwrap_or_default();
         let dividers = match &op {
             ScratchOp::Resize { splits, .. } => splits
                 .iter()
