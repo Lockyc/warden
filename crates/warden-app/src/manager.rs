@@ -422,15 +422,15 @@ impl WindowManager {
     }
 
     /// What a lifecycle op on project `tab_id`'s agent tabs needs ([`Registry::agent_request`]),
-    /// from window `prefer` when it holds the tab, else from any window holding it: an All Agents
-    /// row's op runs on its project wherever that tab lives.
+    /// from window `prefer` when it holds the tab, else from its
+    /// [`project_owner`](Self::project_owner): an All Agents row's op runs on its project wherever
+    /// that tab lives.
     pub fn agent_request(&self, prefer: Option<&str>, tab_id: &str) -> Option<RexOpen> {
         prefer
             .and_then(|l| self.windows.get(l)?.registry.agent_request(tab_id))
             .or_else(|| {
-                self.windows
-                    .values()
-                    .find_map(|ws| ws.registry.agent_request(tab_id))
+                let l = self.project_owner(tab_id)?;
+                self.windows[l].registry.agent_request(tab_id)
             })
     }
 
@@ -446,13 +446,25 @@ impl WindowManager {
         labels
     }
 
+    /// The window that owns project tab `project`: the first in window order whose tab of that id
+    /// holds agent tabs ([`Registry::agent_request`], so a placeholder or a plain tab of the same
+    /// id — `server` cascades per window — never owns it). The one owner lookup behind the All
+    /// Agents list ([`rex_projects`](Self::rex_projects)) and its column
+    /// ([`project_spec`](Self::project_spec)).
+    pub fn project_owner(&self, project: &str) -> Option<&String> {
+        self.labels_in_order()
+            .into_iter()
+            .find(|l| self.windows[*l].registry.agent_request(project).is_some())
+    }
+
     /// The projects the All Agents list draws from: every open window's
-    /// [`Registry::rex_projects`], each once, in window order.
+    /// [`Registry::rex_projects`], each once, from its [`project_owner`](Self::project_owner), in
+    /// window order.
     pub fn rex_projects(&self) -> Vec<ProjectRef> {
         let mut projects: Vec<ProjectRef> = Vec::new();
         for l in self.labels_in_order() {
             for p in self.windows[l].registry.rex_projects() {
-                if !projects.iter().any(|q| q.id == p.id) {
+                if self.project_owner(&p.id) == Some(l) {
                     projects.push(p);
                 }
             }
@@ -460,21 +472,16 @@ impl WindowManager {
         projects
     }
 
-    /// Project tab `project` as its owning window holds it — the first window in window order
-    /// whose registry holds it ([`Registry::holds_tab`]), as [`rex_projects`](Self::rex_projects)
-    /// takes it: that window's label, the tab's main-pane spec and its title.
+    /// Project tab `project` as its [`project_owner`](Self::project_owner) holds it: that
+    /// window's label, the tab's main-pane spec and its title.
     pub fn project_spec(&self, project: &str) -> Option<(String, TabSpec, String)> {
-        self.labels_in_order().into_iter().find_map(|l| {
-            let r = &self.windows[l].registry;
-            if !r.holds_tab(project) {
-                return None;
-            }
-            Some((
-                l.clone(),
-                r.spec_of(project)?.clone(),
-                r.tab_title(project)?,
-            ))
-        })
+        let l = self.project_owner(project)?;
+        let r = &self.windows[l].registry;
+        Some((
+            l.clone(),
+            r.spec_of(project)?.clone(),
+            r.tab_title(project)?,
+        ))
     }
 
     /// Give every All Agents tab showing an agent the scratch column of that agent's project as
@@ -2277,7 +2284,7 @@ mod tests {
         for (label, title) in [("zb", "b"), ("za", "a"), ("zc", "c")] {
             let mut reg = Registry::new(std::ptr::null_mut(), INITIAL_RECT);
             if title != "c" {
-                let mut p = tab_spec("p", "/tmp/p");
+                let mut p = rex_project("p", false);
                 p.title = format!("P in {title}");
                 let _ = reg.add(&p, false);
             }
@@ -2297,6 +2304,34 @@ mod tests {
             .registry
             .stand_placeholder("p");
         assert_eq!(m.project_spec("p").unwrap().0, "zb");
+    }
+
+    /// `server` cascades per window, so one tab id can be plain in one window and Rex in a later
+    /// one: the Rex window owns the project, for the All Agents list and the column alike.
+    #[test]
+    fn the_project_owner_is_the_first_window_holding_it_as_rex() {
+        let mut m = WindowManager::new();
+        let c = config("[[window]]\ntitle = \"a\"\n\n[[window]]\ntitle = \"b\"\n");
+        m.adopt(c.clone(), c);
+        for (label, title, rex) in [("a", "a", false), ("b", "b", true)] {
+            let mut reg = Registry::new(std::ptr::null_mut(), INITIAL_RECT);
+            let p = if rex {
+                rex_project("p", false)
+            } else {
+                tab_spec("p", "/tmp/p")
+            };
+            let _ = reg.add(&p, false);
+            let mut ws = window_state(reg, None);
+            ws.title = title.into();
+            m.windows.insert(label.into(), ws);
+        }
+        assert_eq!(m.project_owner("p").map(String::as_str), Some("b"));
+        let (owner, spec, _) = m.project_spec("p").unwrap();
+        assert_eq!(owner, "b");
+        assert_eq!(spec.server.as_deref(), Some("local"));
+        let ids: Vec<String> = m.rex_projects().into_iter().map(|p| p.id).collect();
+        assert_eq!(ids, vec!["p".to_string()]);
+        assert!(m.project_owner("nope").is_none());
     }
 
     /// Rex project `id` in `/tmp/<id>`, split into one scratch pane when `split`.
