@@ -162,12 +162,8 @@ pub fn select(app: &AppHandle, label: &str, key: &str) -> Result<(), String> {
     let shown = {
         let st = app.state::<ManagerState>();
         let mut m = st.lock();
-        let project = split_agent_key(key).and_then(|(p, _)| m.project_spec(p));
+        m.show_project_column(label, split_agent_key(key).map(|(p, _)| p));
         let ws = m.windows.get_mut(label).ok_or("window not found")?;
-        match &project {
-            Some((_, spec, title)) => ws.registry.set_all_agents_column(Some(spec), title),
-            None => ws.registry.set_all_agents_column(None, ""),
-        }
         let shown = ws.registry.select_all_agent(key, target);
         m.record_session(app, label);
         shown

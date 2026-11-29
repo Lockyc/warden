@@ -1366,8 +1366,9 @@ impl Registry {
     /// Give the All Agents tab the scratch column of `project`, the shown agent's project, titled
     /// `title`: its own surfaces on `project`'s column session ([`Column::for_project`]), with
     /// `project`'s split mirrored onto the tab's stand-in spec, so its layout and its column's
-    /// stack are `project`'s. The same project keeps its column, surfaces and all; another
-    /// project's is replaced. `None`, or a project with no split, drops the column, closing its
+    /// stack are `project`'s. The same project, run in the same dir, server, startup and shell,
+    /// keeps its column, surfaces and all; another project's, or one whose run changed, is
+    /// replaced. `None`, or a project with no split, drops the column, closing its
     /// surfaces. Beside a live main pane the column comes up now. No-op without an All Agents tab.
     pub fn set_all_agents_column(&mut self, project: Option<&TabSpec>, title: &str) {
         let Some(idx) = self.tabs.iter().position(TabEntry::is_all_agents) else {
@@ -1379,8 +1380,22 @@ impl Registry {
         };
         let t = &mut self.tabs[idx];
         t.primary.spec.split = p.split.clone();
-        let pane_key = secondary_id(&p.id);
-        if let Some(c) = t.column.as_mut().filter(|c| c.pane_key == pane_key) {
+        let mut column = Column::for_project(p);
+        column.spec.title = title.to_owned();
+        // What the column's session runs in and with: a change is a different column.
+        let runs = |s: &TabSpec| {
+            (
+                s.dir.clone(),
+                s.server.clone(),
+                s.startup.clone(),
+                s.shell.clone(),
+            )
+        };
+        if let Some(c) = t
+            .column
+            .as_mut()
+            .filter(|c| c.pane_key == column.pane_key && runs(&c.spec) == runs(&column.spec))
+        {
             c.spec.title = title.to_owned();
             return;
         }
@@ -1388,8 +1403,6 @@ impl Registry {
             old.close_live();
         }
         t.focused = PaneIdx::Primary;
-        let mut column = Column::for_project(p);
-        column.spec.title = title.to_owned();
         t.column = Some(column);
         if let Err(e) = self.show_column(idx) {
             log::error!("column spawn failed for tab {ALL_AGENTS_TITLE:?}: {e}");
@@ -6285,6 +6298,32 @@ mod tests {
         let c = r.tabs[0].column.as_ref().unwrap();
         assert_eq!(c.pane_key, secondary_id("q"));
         assert_eq!(c.spec.id, all_agents_column_id("q"));
+    }
+
+    #[test]
+    fn a_project_dir_change_rebuilds_all_agents_column() {
+        let mut r = Registry::new(std::ptr::null_mut(), rect());
+        r.add_all_agents();
+        let p = split_rex_spec("p", 1);
+        r.set_all_agents_column(Some(&p), "P");
+        r.tabs[0]
+            .column
+            .as_mut()
+            .unwrap()
+            .sync(opened(vec![scratch("w1", &["b1"])]));
+        // A retitle alone keeps the column and its blocks.
+        r.set_all_agents_column(Some(&p), "Project P");
+        let c = r.tabs[0].column.as_ref().unwrap();
+        assert_eq!(c.spec.title, "Project P");
+        assert_eq!(c.slots().count(), 1);
+        // A moved dir is a different column: rebuilt from the new spec.
+        let mut moved = p.clone();
+        moved.dir = "/elsewhere".into();
+        r.set_all_agents_column(Some(&moved), "Project P");
+        let c = r.tabs[0].column.as_ref().unwrap();
+        assert_eq!(c.spec.dir, std::path::PathBuf::from("/elsewhere"));
+        assert_eq!(c.slots().count(), 0);
+        assert_eq!(c.spec.title, "Project P");
     }
 
     #[test]

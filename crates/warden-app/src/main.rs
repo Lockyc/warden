@@ -1243,13 +1243,24 @@ fn split_kind(reg: &registry::Registry, id: &str) -> Result<pane_menu::SplitKind
 }
 
 /// Tab `id` of window `label` as the loaded config has it, with its config window's title (a
-/// pop-out's origin's): what a split write addresses.
+/// pop-out's origin's): what a split write addresses. All Agents' entry is the shown agent's
+/// project's, in the project's owning window ([`manager::WindowManager::project_spec`]), the
+/// column it shows being that project's.
 #[cfg(target_os = "macos")]
 fn config_tab(
     m: &manager::WindowManager,
     label: &str,
     id: &str,
 ) -> Result<(String, warden_config::Tab), String> {
+    if id == registry::ALL_AGENTS_ID {
+        let ws = m.windows.get(label).ok_or("window not found")?;
+        let key = ws.registry.all_agents_selected().ok_or("no agent shown")?;
+        let (project, _) = registry::split_agent_key(key).ok_or("no agent shown")?;
+        let (owner, _, _) = m
+            .project_spec(project)
+            .ok_or_else(|| format!("no window holds project {project:?}"))?;
+        return config_tab(m, &owner, project);
+    }
     let title = m.config_title(label).ok_or("window not found")?;
     m.last_good
         .windows
@@ -3681,6 +3692,68 @@ mod tests {
             split_kind(&reg, registry::ALL_AGENTS_ID),
             Err("All Agents can't split".to_owned())
         );
+    }
+
+    /// Project `p` in windows "a" and "b", All Agents in "c": a write from All Agents showing
+    /// `p`'s agent goes to `p`'s entry in "a", its first owner.
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn config_tab_of_all_agents_is_the_shown_project_in_its_owner() {
+        let src = "agents_tab = true\n\
+            [[window]]\ntitle = \"a\"\n[[window.tab]]\nid = \"p\"\ndir = \"/tmp\"\nserver = \"local\"\n\
+            [[window]]\ntitle = \"b\"\n[[window.tab]]\nid = \"p\"\ndir = \"/tmp\"\nserver = \"local\"\n\
+            [[window]]\ntitle = \"c\"\n";
+        let config = warden_config::resolve::resolve(warden_config::raw::parse(src).unwrap())
+            .unwrap()
+            .0;
+        let mut m = manager::WindowManager::new();
+        m.adopt(config.clone(), config);
+        for title in ["a", "b", "c"] {
+            let mut reg = registry::Registry::new(std::ptr::null_mut(), manager::INITIAL_RECT);
+            if title == "c" {
+                reg.add_all_agents();
+            } else {
+                let w = m
+                    .last_good
+                    .windows
+                    .iter()
+                    .find(|w| w.title == title)
+                    .unwrap();
+                let roots = std::collections::HashMap::new();
+                let _ = reg.add(&plan::tab_to_plan(&roots, &w.tabs[0]).spec, false);
+            }
+            let ws = manager::WindowState {
+                registry: reg,
+                title: title.into(),
+                colour: "#000000".into(),
+                open_tabs_section: false,
+                background_tabs_section: false,
+                spawn_error: None,
+                session_key: title.into(),
+                chrome_ready: false,
+                pending_focus: None,
+                origin: None,
+            };
+            m.windows.insert(title.into(), ws);
+        }
+        assert_eq!(
+            config_tab(&m, "c", registry::ALL_AGENTS_ID),
+            Err("no agent shown".to_owned())
+        );
+        let target = rex::PaneTarget {
+            endpoint: rex_client::Endpoint::Unix("/x.sock".into()),
+            session_id: "session:s".into(),
+            block_id: "block:k1".into(),
+        };
+        m.windows
+            .get_mut("c")
+            .unwrap()
+            .registry
+            .select_all_agent(&registry::agent_key("p", "k1"), target)
+            .unwrap();
+        let (title, tab) = config_tab(&m, "c", registry::ALL_AGENTS_ID).unwrap();
+        assert_eq!(title, "a");
+        assert_eq!(tab.key, "p");
     }
 
     #[cfg(target_os = "macos")]

@@ -5,7 +5,9 @@
 
 use crate::plan::{tab_ops, window_to_spec, TabPlan, WindowSpec};
 use crate::probe::Presence;
-use crate::registry::{agent_key, ProbeTarget, Registry, RexOpen, TabDto, ALL_AGENTS_ID};
+use crate::registry::{
+    agent_key, split_agent_key, ProbeTarget, Registry, RexOpen, TabDto, ALL_AGENTS_ID,
+};
 use crate::rex::all_agents::ProjectRef;
 use crate::surface::ghostty::GhosttySurface;
 use crate::surface::{PixelRect, TabSpec};
@@ -473,6 +475,41 @@ impl WindowManager {
                 r.tab_title(project)?,
             ))
         })
+    }
+
+    /// Give every All Agents tab showing an agent the scratch column of that agent's project as
+    /// its owning window now holds it ([`project_spec`](Self::project_spec),
+    /// [`Registry::set_all_agents_column`]): a reconcile's split, unsplit, retitle or move of
+    /// the project reaches the column, and a project no window holds takes it away. Returns
+    /// those windows' labels.
+    pub fn refresh_all_agents_columns(&mut self) -> Vec<String> {
+        let shown: Vec<(String, String)> = self
+            .windows
+            .iter()
+            .filter_map(|(l, ws)| {
+                let key = ws.registry.all_agents_selected()?;
+                let (project, _) = split_agent_key(key)?;
+                Some((l.clone(), project.to_owned()))
+            })
+            .collect();
+        for (label, project) in &shown {
+            self.show_project_column(label, Some(project));
+        }
+        shown.into_iter().map(|(label, _)| label).collect()
+    }
+
+    /// Give window `label`'s All Agents tab the scratch column of project `project` as its
+    /// owning window holds it ([`project_spec`](Self::project_spec)), or none for `None` or a
+    /// project no window holds ([`Registry::set_all_agents_column`]).
+    pub fn show_project_column(&mut self, label: &str, project: Option<&str>) {
+        let spec = project.and_then(|p| self.project_spec(p));
+        let Some(ws) = self.windows.get_mut(label) else {
+            return;
+        };
+        match &spec {
+            Some((_, spec, title)) => ws.registry.set_all_agents_column(Some(spec), title),
+            None => ws.registry.set_all_agents_column(None, ""),
+        }
     }
 
     /// Whether any open window shows the All Agents row.
@@ -1499,6 +1536,12 @@ impl WindowManager {
                 refreshed.push(label);
             }
         }
+        // All Agents shows its project's column as the project now stands, in a fresh snapshot.
+        for label in self.refresh_all_agents_columns() {
+            if !refreshed.contains(&label) {
+                refreshed.push(label);
+            }
+        }
         // Push each updated window's new snapshot so the chrome rebuilds its sidebar.
         // `emit_to(label, …)`, never `Emitter::emit` (a global broadcast in Tauri 2.11.3,
         // whatever the receiver): emitting on the window would fire every sibling's listener.
@@ -2254,6 +2297,80 @@ mod tests {
             .registry
             .stand_placeholder("p");
         assert_eq!(m.project_spec("p").unwrap().0, "zb");
+    }
+
+    /// Rex project `id` in `/tmp/<id>`, split into one scratch pane when `split`.
+    fn rex_project(id: &str, split: bool) -> TabSpec {
+        let mut p = tab_spec(id, &format!("/tmp/{id}"));
+        p.server = Some("local".into());
+        p.split = split.then(|| warden_config::Split {
+            side: warden_config::SplitSide::Right,
+            size: 0.4,
+            panes: vec![warden_config::StackPane {
+                size: 1.0,
+                startup: None,
+            }],
+        });
+        p
+    }
+
+    /// A manager whose window "a" holds project `p` (split when `split`) and whose window "c"
+    /// shows `p`'s agent `k1` in its All Agents tab.
+    fn all_agents_showing_p(split: bool) -> WindowManager {
+        let mut m = WindowManager::new();
+        let c = config("[[window]]\ntitle = \"a\"\n\n[[window]]\ntitle = \"c\"\n");
+        m.adopt(c.clone(), c);
+        let mut a = Registry::new(std::ptr::null_mut(), INITIAL_RECT);
+        let _ = a.add(&rex_project("p", split), false);
+        let mut ws = window_state(a, None);
+        ws.title = "a".into();
+        m.windows.insert("a".into(), ws);
+        let mut c = Registry::new(std::ptr::null_mut(), INITIAL_RECT);
+        c.add_all_agents();
+        let mut ws = window_state(c, None);
+        ws.title = "c".into();
+        m.windows.insert("c".into(), ws);
+        let (_, spec, title) = m.project_spec("p").unwrap();
+        let reg = &mut m.windows.get_mut("c").unwrap().registry;
+        reg.set_all_agents_column(Some(&spec), &title);
+        let target = crate::rex::PaneTarget {
+            endpoint: rex_client::Endpoint::Unix("/x.sock".into()),
+            session_id: "session:s".into(),
+            block_id: "block:k1".into(),
+        };
+        reg.select_all_agent(&agent_key("p", "k1"), target).unwrap();
+        m
+    }
+
+    /// Whether window `label`'s All Agents tab shows a scratch column.
+    fn all_agents_column(m: &WindowManager, label: &str) -> bool {
+        let dtos = m.windows[label].registry.tab_dtos();
+        let dto = dtos.into_iter().find(|d| d.id == ALL_AGENTS_ID).unwrap();
+        dto.column.is_some()
+    }
+
+    #[test]
+    fn a_reconcile_removing_p_split_drops_all_agents_column() {
+        let mut m = all_agents_showing_p(true);
+        assert!(all_agents_column(&m, "c"));
+        let a = &mut m.windows.get_mut("a").unwrap().registry;
+        apply_split_changes(a, &[], &["p".to_owned()]);
+        m.refresh_all_agents_columns();
+        assert!(!all_agents_column(&m, "c"));
+    }
+
+    #[test]
+    fn a_reconcile_adding_p_split_gives_all_agents_one() {
+        let mut m = all_agents_showing_p(false);
+        assert!(!all_agents_column(&m, "c"));
+        let plan = TabPlan {
+            spec: rex_project("p", true),
+            load_on_open: false,
+        };
+        let a = &mut m.windows.get_mut("a").unwrap().registry;
+        apply_split_changes(a, &[plan], &[]);
+        m.refresh_all_agents_columns();
+        assert!(all_agents_column(&m, "c"));
     }
 
     #[test]
