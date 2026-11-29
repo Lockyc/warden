@@ -110,8 +110,8 @@ site omits it.
   The All Agents tab holds its own surface per selected agent, on that agent's block, and the
   size goes to whichever surface is on screen. Beside it sits the shown agent's project's scratch
   column, on its own block surfaces over that project's column session (`Registry::set_all_agents_column`);
-  its split comes from the project's first owning window (`WindowManager::project_spec`). An unclaimed row shows one block: the first
-  terminal block of its session's first window.
+  its split comes from the project's owning window (`WindowManager::project_owner`). An unclaimed
+  row shows one block: the first terminal block of its session's first window.
 - **`cmd` and each split pane's `cmd` are typed once, when warden creates the session**
   (`initial_input`); a woken agent's window types its resume command instead. Reattaching types
   nothing (`spawn::effective_spec` clears `startup`).
