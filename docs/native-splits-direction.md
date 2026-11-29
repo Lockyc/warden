@@ -97,8 +97,9 @@ vice versa. This replaces agentmux's `[frame]` `left_vertical_split` / `left_top
   last block gives way to a fresh scratch tab, so the split stays (`docs/rex.md`, *Lifecycle*). While the
   column's open is in flight, Close Pane is disabled with the reason.
 
-The All Agents tab shows the shown agent's project's column and edits that project's entry: ⌘D on its main pane saves `split = true`,
-and divider drags and block shares save, to the project's config entry (`config_tab` resolves All Agents to the project); with no agent shown, Split is disabled.
+The All Agents tab shows the shown agent's project's column; ⌘D on its main pane, divider drags
+and block shares save to that project's config entry (`config_tab`). With no agent shown, Split
+is disabled.
 
 Plain tabs keep the one-pane column: a stack there needs a warden-owned layout model; unlock: a
 plain-tab workflow that needs more than two panes.
