@@ -994,8 +994,11 @@ impl WindowManager {
                 (crate::registry::PaneIdx::Block(_), _) if rex_key.is_some() => {
                     // A Rex column's block: the column follows what the hub finds of its block
                     // (`end_if_exited` above) — the session's next view drops it, or the
-                    // session's end drops the column. Until then its slot sits cold.
-                    ws.registry.release_block(&key);
+                    // session's end drops the column. Until then its slot sits cold, in every
+                    // tab showing that block.
+                    if let Some(rex_key) = &rex_key {
+                        ws.registry.release_block(rex_key);
+                    }
                     lock.record_session(app, &label);
                     let dto = lock.init_dto(&label);
                     drop(lock);

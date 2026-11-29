@@ -471,9 +471,13 @@ struct ScratchTab {
 /// open lands), whose windows are the scratch `tabs` and each window's blocks the panes stacked in
 /// it; only the `selected` tab's blocks are on screen, the others stay spawned and hidden. A plain
 /// tab's is one tab holding one block — the frame's scratch shell. `spec` is the column's own
-/// ([`secondary_spec`]): what a plain block runs, and a Rex block's spec before its key.
+/// ([`secondary_spec`]): what a plain block runs, and a Rex block's spec before its key. Its `id`
+/// keys the column's surfaces; `pane_key` is the Rex pane the column opens and its blocks' Rex
+/// keys ([`rex_key`](Self::rex_key)) — the same as `spec.id` for a tab's own column, the
+/// project's for the All Agents tab's ([`for_project`](Self::for_project)).
 struct Column {
     spec: TabSpec,
+    pane_key: String,
     /// A Rex column's open in flight (`Idle` / `Opening` only: the answer lands in `session`).
     rex: RexState,
     session: Option<(rex_client::Endpoint, String)>,
@@ -561,6 +565,7 @@ impl Column {
             }]
         };
         Column {
+            pane_key: spec.id.clone(),
             spec,
             rex: RexState::Idle,
             session: None,
@@ -571,6 +576,29 @@ impl Column {
             changing: false,
             resizes: ResizeQueue::default(),
         }
+    }
+
+    /// The All Agents tab's view of `project`'s scratch column: `project`'s column spec under its
+    /// own surface key ([`all_agents_column_id`]), on `project`'s column session.
+    #[cfg_attr(
+        not(test),
+        expect(
+            dead_code,
+            reason = "the All Agents tab's column lands in its own change"
+        )
+    )]
+    fn for_project(project: &TabSpec) -> Column {
+        let mut spec = secondary_spec(project, &project.id);
+        spec.id = all_agents_column_id(&project.id);
+        let mut column = Column::new(spec);
+        column.pane_key = secondary_id(&project.id);
+        column
+    }
+
+    /// Block `b`'s Rex key — its [`block_key`] under this column's Rex pane — or `None` for a
+    /// plain tab's block.
+    fn rex_key(&self, b: &BlockSlot) -> Option<String> {
+        rex_block_key(&self.pane_key, b)
     }
 
     /// Why this column can't take a new scratch tab, split or tab close now, or `None`.
@@ -792,6 +820,19 @@ pub(crate) fn secondary_id(tab_id: &str) -> String {
 }
 
 const SECONDARY_SUFFIX: &str = "2";
+
+/// The surface key of the All Agents tab's view of `project`'s scratch column
+/// ([`Column::for_project`]), apart from the project's own ([`secondary_id`]) so each surface
+/// routes to its own tab.
+fn all_agents_column_id(project: &str) -> String {
+    format!("{ALL_AGENTS_ID}::col:{}", secondary_id(project))
+}
+
+/// Block `b`'s Rex key under column Rex pane `pane_key` ([`Column::rex_key`]); `None` for a
+/// plain block. Free of the column so a caller holding its slots mutably can compute it.
+fn rex_block_key(pane_key: &str, b: &BlockSlot) -> Option<String> {
+    Some(block_key(pane_key, b.block_id.as_deref()?))
+}
 
 /// The tab whose second pane `id` is ([`secondary_id`]), or `None` for any other id.
 pub(crate) fn tab_of_secondary(id: &str) -> Option<&str> {
@@ -1519,42 +1560,65 @@ impl Registry {
     pub fn begin_close_block(&mut self, id: &str, i: usize) -> Option<BlockClose> {
         let t = self.tabs.iter().find(|t| t.id == id)?;
         let column = t.column.as_ref().filter(|c| !c.opening())?;
-        let b = column.block(i)?;
-        if b.block_id.is_none() {
+        let Some(key) = column.rex_key(column.block(i)?) else {
             return Some(BlockClose::Plain);
-        }
-        let key = b.spec.id.clone();
+        };
         if t.focused == PaneIdx::Block(i) {
             self.hand_off_focus(id, i);
         }
         Some(BlockClose::Rex(key))
     }
 
-    /// Close the surface of the Rex column block keyed `key` ([`block_key`]), leaving its slot cold
-    /// in place: its relay exited, and whether its block did is the hub's to find out
+    /// Close the surface of every Rex column block whose Rex key is `key` ([`Column::rex_key`]) —
+    /// a project's own and the All Agents tab's view of it — leaving each slot cold in place: its
+    /// relay exited, and whether its block did is the hub's to find out
     /// (`rex::spawn::end_if_exited`) — the session's next view then drops the block, or its end
     /// drops the column ([`close_column`](Self::close_column)); a relay that left for any other
     /// reason reattaches when the tab is next shown. Focus on it stays in the column
     /// ([`hand_off_focus`](Self::hand_off_focus)). Returns whether a live block had that key.
     pub fn release_block(&mut self, key: &str) -> bool {
-        let Some((id, which, _)) = self.locate_key(key) else {
-            return false;
-        };
+        let mut released = false;
+        for id in self.tabs_holding_block(key) {
+            released |= self.release_block_in(&id, key);
+        }
+        released
+    }
+
+    /// The tabs whose column holds a block with Rex key `key`, in any scratch tab.
+    fn tabs_holding_block(&self, key: &str) -> Vec<String> {
+        self.tabs
+            .iter()
+            .filter(|t| {
+                t.column
+                    .as_ref()
+                    .is_some_and(|c| c.slots().any(|b| c.rex_key(b).as_deref() == Some(key)))
+            })
+            .map(|t| t.id.clone())
+            .collect()
+    }
+
+    /// [`release_block`](Self::release_block) in tab `id` alone.
+    fn release_block_in(&mut self, id: &str, key: &str) -> bool {
         let Some(t) = self.tabs.iter_mut().find(|t| t.id == id) else {
             return false;
         };
-        let focused = match which {
+        let Some(column) = t.column.as_mut() else {
+            return false;
+        };
+        let focused = match t.focused {
             PaneIdx::Block(i)
-                if t.focused == which && t.block(i).is_some_and(|b| b.spec.id == key) =>
+                if column
+                    .block(i)
+                    .is_some_and(|b| column.rex_key(b).as_deref() == Some(key)) =>
             {
                 Some(i)
             }
             _ => None,
         };
-        let Some(b) = t
-            .column
-            .as_mut()
-            .and_then(|c| c.slots_mut().find(|b| b.spec.id == key))
+        let pane_key = column.pane_key.clone();
+        let Some(b) = column
+            .slots_mut()
+            .find(|b| rex_block_key(&pane_key, b).as_deref() == Some(key))
         else {
             return false;
         };
@@ -1565,7 +1629,7 @@ impl Registry {
             s.close();
         }
         if let Some(i) = focused {
-            self.hand_off_focus(&id, i);
+            self.hand_off_focus(id, i);
         }
         true
     }
@@ -2205,11 +2269,16 @@ impl Registry {
 
     /// The Rex pane key of live surface `surface_id` ([`surface_key`](Self::surface_key)): what
     /// its size claims and exit check name. For an All Agents surface that is the agent's own
-    /// ([`agent_pane_key`]). `None` for a plain tab's surface.
+    /// ([`agent_pane_key`]); for a column block's, its column's ([`Column::rex_key`]). `None` for
+    /// a plain tab's surface.
     pub fn rex_key_of_surface(&self, surface_id: usize) -> Option<String> {
         let key = self.surface_key(surface_id)?;
         match self.locate_key(&key)? {
             (tab, _, Some(record)) if tab == ALL_AGENTS_ID => Some(agent_pane_key(&tab, &record)),
+            (tab, PaneIdx::Block(_), _) => {
+                let column = self.tabs.iter().find(|t| t.id == tab)?.column.as_ref()?;
+                column.rex_key(column.slots().find(|b| b.spec.id == key)?)
+            }
             (tab, _, _) => {
                 self.spec_of(&tab)?.server.as_ref()?;
                 Some(key)
@@ -2385,7 +2454,7 @@ impl Registry {
                 return Ok(false);
             }
             let req = RexOpen {
-                pane_key: column.spec.id.clone(),
+                pane_key: column.pane_key.clone(),
                 server,
                 dir: column.spec.dir.clone(),
                 startup: column.spec.startup.clone(),
@@ -2541,7 +2610,7 @@ impl Registry {
                 return Some(PaneIdx::Primary);
             }
             let c = t.column.as_ref()?;
-            (c.spec.id == pane_key && c.rex.opening() == Some(token)).then_some(PaneIdx::Block(0))
+            (c.pane_key == pane_key && c.rex.opening() == Some(token)).then_some(PaneIdx::Block(0))
         };
         let Some((idx, which)) = self
             .tabs
@@ -2714,8 +2783,9 @@ impl Registry {
     /// Tab `id`'s Rex column's session, `(server, session id)`, once its open has landed.
     fn column_session(&self, id: &str) -> Option<(String, String)> {
         let t = self.tabs.iter().find(|t| t.id == id)?;
-        let (_, session) = t.column.as_ref()?.session.as_ref()?;
-        Some((t.primary.spec.server.clone()?, session.clone()))
+        let column = t.column.as_ref()?;
+        let (_, session) = column.session.as_ref()?;
+        Some((column.spec.server.clone()?, session.clone()))
     }
 
     /// The tabs whose Rex column is `server`'s session `session_id`.
@@ -2754,7 +2824,7 @@ impl Registry {
             column
                 .shown()
                 .iter()
-                .filter_map(|b| PaneSize::of(b.spec.id.clone(), b.surface()?))
+                .filter_map(|b| PaneSize::of(column.rex_key(b)?, b.surface()?))
                 .collect(),
         )
     }
@@ -2764,7 +2834,7 @@ impl Registry {
     pub fn rex_column(&self, id: &str) -> Option<(String, PathBuf)> {
         let t = self.tabs.iter().find(|t| t.id == id)?;
         let column = t.column.as_ref().filter(|c| c.is_rex() && !c.opening())?;
-        Some((column.spec.id.clone(), column.spec.dir.clone()))
+        Some((column.pane_key.clone(), column.spec.dir.clone()))
     }
 
     /// Why tab `id`'s Rex column can't take a new scratch tab, split or tab close now: still
@@ -3282,14 +3352,18 @@ impl Registry {
                 }
             }
             PaneIdx::Block(i) => {
-                let Some(b) = t.column.as_mut().and_then(|c| c.block_mut(i)) else {
+                let Some(column) = t.column.as_mut() else {
+                    return sizes;
+                };
+                let pane_key = column.pane_key.clone();
+                let Some(b) = column.block_mut(i) else {
                     return sizes;
                 };
                 b.rect = Some(rect);
                 if let TabSlot::Spawned(s) = &b.slot {
                     s.set_frame(rect);
-                    if rex {
-                        size(b.spec.id.clone(), s);
+                    if let Some(key) = rex_block_key(&pane_key, b) {
+                        size(key, s);
                     }
                 }
             }
@@ -3478,14 +3552,11 @@ mod tests {
 
         fn rex_pane_key(&self, id: &str, which: PaneIdx) -> Option<String> {
             let t = self.tabs.iter().find(|t| t.id == id)?;
-            if which != PaneIdx::Primary && t.column.is_none() {
-                return None;
-            }
             let spec = &t.primary.spec;
             spec.server.as_ref()?;
             Some(match which {
                 PaneIdx::Primary => spec.id.clone(),
-                PaneIdx::Block(_) => secondary_id(&spec.id),
+                PaneIdx::Block(_) => t.column.as_ref()?.pane_key.clone(),
             })
         }
     }
@@ -6033,6 +6104,68 @@ mod tests {
         assert!(!sends_size("p", "p::agent:k1", false, &shown));
         assert!(sends_size("p", "p::agent:k1", true, &shown));
         assert!(sends_size("p", "p::agent:k2", true, &shown));
+    }
+
+    #[test]
+    fn all_agents_column_keys_surfaces_apart_and_rex_on_the_project() {
+        let c = Column::for_project(&split_rex_spec("p", 1));
+        assert_eq!(c.pane_key, secondary_id("p"));
+        assert_eq!(c.spec.id, all_agents_column_id("p"));
+        let b = c.rex_block("b1", TabSlot::Cold);
+        assert_eq!(b.spec.id, block_key(&all_agents_column_id("p"), "b1"));
+        assert_eq!(
+            c.rex_key(&b).as_deref(),
+            Some(block_key(&secondary_id("p"), "b1").as_str())
+        );
+    }
+
+    #[test]
+    fn a_project_column_rex_key_is_its_spec_key() {
+        let c = Column::new(secondary_spec(&rex_spec("p", "local"), "p"));
+        let b = c.rex_block("b1", TabSlot::Cold);
+        assert_eq!(c.rex_key(&b), Some(b.spec.id.clone()));
+        let plain = Column::new(secondary_spec(&spec("q", "/tmp"), "q"));
+        assert_eq!(plain.rex_key(plain.block(0).unwrap()), None);
+    }
+
+    /// A registry holding the All Agents tab with project `p`'s column, and `p` itself with its
+    /// own, both on `p`'s column session holding block `b1`.
+    fn all_agents_with_p_column() -> Registry {
+        let mut r = Registry::new(std::ptr::null_mut(), rect());
+        let p = split_rex_spec("p", 1);
+        r.add(&p, false).unwrap();
+        r.add_all_agents();
+        for (id, mut column) in [
+            ("p", Column::new(secondary_spec(&p, "p"))),
+            (ALL_AGENTS_ID, Column::for_project(&p)),
+        ] {
+            column.sync(opened(vec![scratch("w1", &["b1"])]));
+            r.tabs.iter_mut().find(|t| t.id == id).unwrap().column = Some(column);
+        }
+        r
+    }
+
+    #[test]
+    fn a_column_block_is_found_by_its_rex_key_in_every_tab() {
+        let mut r = all_agents_with_p_column();
+        let key = block_key(&secondary_id("p"), "b1");
+        let mut holding = r.tabs_holding_block(&key);
+        holding.sort();
+        assert_eq!(holding, ["p", ALL_AGENTS_ID]);
+        assert!(r
+            .tabs_holding_block(&block_key(&all_agents_column_id("p"), "b1"))
+            .is_empty());
+        // Both slots are cold here (no AppKit), so nothing is released.
+        assert!(!r.release_block(&key));
+        let surface = block_key(&all_agents_column_id("p"), "b1");
+        assert_eq!(
+            r.locate_key(&surface).map(|(t, _, _)| t).as_deref(),
+            Some(ALL_AGENTS_ID)
+        );
+        assert_eq!(r.locate_key(&key).map(|(t, _, _)| t).as_deref(), Some("p"));
+        let mut on = r.columns_on("local", "session:col");
+        on.sort();
+        assert_eq!(on, ["p", ALL_AGENTS_ID]);
     }
 
     #[test]
