@@ -422,7 +422,7 @@ pub(crate) fn sync_agent_menu(app: &tauri::AppHandle) {
         let down = list.is_some_and(|l| agent_move(l, Step::Next).is_some());
         set(&i.move_up, AGENT_MOVE_UP_TITLE, up, agent_why);
         set(&i.move_down, AGENT_MOVE_DOWN_TITLE, down, agent_why);
-        let _ = i.close_tab.set_text(if list.is_some_and(agent_closable) {
+        let _ = i.close_tab.set_text(if agent_closable(app).is_some() {
             "Close Agent Tab"
         } else {
             "Close Tab"
@@ -456,13 +456,28 @@ fn end_session_why(popped: bool, all_agents: bool) -> Option<&'static str> {
     }
 }
 
-/// Whether ⌘W closes an agent tab in this list — the focused window's active tab's
-/// ([`focused_tab_keys`]), a pop-out's included, whichever of its panes has focus: one is
-/// selected. Otherwise ⌘W takes the spine's route, unloading the tab (closing a pop-out, which
-/// docks it); a scratch pane closes from its right-click menu, `exit`, or the strip's ×.
+/// The window and tab whose agent tab ⌘W closes: the focused window's active tab
+/// ([`focused_tab_keys`]), a pop-out's included, whichever of its panes has focus, when one of its
+/// agent tabs is selected — in All Agents, when one is shown there, since its rows arrive
+/// selecting none. Otherwise `None`, and ⌘W takes the spine's route, unloading the tab (closing a
+/// pop-out, which docks it); a scratch pane closes from its right-click menu, `exit`, or the
+/// strip's ×.
 #[cfg(target_os = "macos")]
-fn agent_closable(list: &rex::lifecycle::AgentListDto) -> bool {
-    list.rows.iter().any(|r| r.selected)
+fn agent_closable(app: &tauri::AppHandle) -> Option<(String, String)> {
+    use tauri::Manager;
+    let (label, tab, list) = focused_tab_keys(app)?;
+    let closable = if tab == registry::ALL_AGENTS_ID {
+        let st = app.state::<ManagerState>();
+        let m = st.lock();
+        m.windows
+            .get(&label)?
+            .registry
+            .visible_agent(&tab)
+            .is_some()
+    } else {
+        list.is_some_and(|l| l.rows.iter().any(|r| r.selected))
+    };
+    closable.then_some((label, tab))
 }
 
 /// Close scratch pane `pane` of tab `tab` in window `label` — a pop-out's included — landing as
@@ -508,7 +523,6 @@ fn close_pane(
 #[cfg(target_os = "macos")]
 fn agent_key(app: &tauri::AppHandle, id: &str) {
     use rex::lifecycle::{agent_move, agent_step, Step};
-    use tauri::Emitter;
     if id == MENU_PANE_LEFT || id == MENU_PANE_RIGHT {
         let side = if id == MENU_PANE_LEFT {
             registry::Side::Left
@@ -547,16 +561,7 @@ fn agent_key(app: &tauri::AppHandle, id: &str) {
             ),
             None => Ok(()),
         },
-        // ⌘W: the chrome runs the row's own Close, so an agent with nothing to resume asks first
-        // exactly as from its ⋯ menu.
-        _ => {
-            let _ = app.emit_to(
-                label.as_str(),
-                EVENT_AGENT_CLOSE,
-                serde_json::json!({ "label": label, "tabId": tab }),
-            );
-            Ok(())
-        }
+        _ => Ok(()),
     };
     if let Err(e) = done {
         rex::lifecycle::banner(app, &label, &e);
@@ -3147,9 +3152,14 @@ fn main() {
             // ⌘W: a selected agent tab closes, from either pane; else the project tab unloads
             // (the spine's route, below).
             if id == shell_core::menu::ids::CLOSE_TAB {
-                let list = focused_tab_keys(app).and_then(|k| k.2);
-                if list.as_ref().is_some_and(agent_closable) {
-                    agent_key(app, EVENT_AGENT_CLOSE);
+                // The chrome runs the row's own Close, so an agent with nothing to resume asks
+                // first exactly as from its ⋯ menu.
+                if let Some((label, tab)) = agent_closable(app) {
+                    let _ = app.emit_to(
+                        label.as_str(),
+                        EVENT_AGENT_CLOSE,
+                        serde_json::json!({ "label": label, "tabId": tab }),
+                    );
                     return;
                 }
             }
