@@ -2395,6 +2395,23 @@ mod tests {
     }
 
     #[test]
+    fn closing_p_owner_moves_all_agents_column_to_the_next_owner() {
+        let mut m = all_agents_showing_p(true);
+        let mut b = Registry::new(std::ptr::null_mut(), INITIAL_RECT);
+        let _ = b.add(&rex_project("p", false), false);
+        let mut ws = window_state(b, None);
+        ws.title = "b".into();
+        m.windows.insert("zb".into(), ws);
+        assert!(all_agents_column(&m, "c"));
+        m.closed("a");
+        assert_eq!(m.refresh_all_agents_columns(), ["c"]);
+        assert!(
+            !all_agents_column(&m, "c"),
+            "p's next owner holds it unsplit"
+        );
+    }
+
+    #[test]
     fn a_reconcile_adding_p_split_gives_all_agents_one() {
         let mut m = all_agents_showing_p(false);
         assert!(!all_agents_column(&m, "c"));

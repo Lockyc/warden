@@ -3560,17 +3560,6 @@ fn main() {
                                         // through `WardenHost`, which takes it.
                                         set.apply(&wh, decls);
                                         let mut m = st.lock();
-                                        // The windows just opened or closed can move a shown
-                                        // project's owner: All Agents follows it.
-                                        for label in m.refresh_all_agents_columns() {
-                                            if let Some(dto) = m.init_dto(&label) {
-                                                let _ = wh.emit_to(
-                                                    label.as_str(),
-                                                    "warden:refresh",
-                                                    dto,
-                                                );
-                                            }
-                                        }
                                         m.record_all_sessions(&wh);
                                         drop(m);
                                         rex::lifecycle::watch_projects(&wh);

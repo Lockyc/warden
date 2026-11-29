@@ -14,25 +14,31 @@ pub(crate) struct WardenHost;
 
 impl WindowHost for WardenHost {
     /// Build `slot`'s window from `last_good` under the set's label, its remembered tabs keyed by
-    /// the window's launch label.
+    /// the window's launch label. Its projects can take over a project All Agents shows.
     fn build(&self, app: &AppHandle, slot: &Slot) -> tauri::Result<WebviewWindow> {
         let key = app
             .state::<WindowSet>()
             .launch_label(&slot.label)
             .unwrap_or_else(|| slot.label.clone());
-        let st = app.state::<ManagerState>();
-        let mut m = st.lock();
-        let spec = m
-            .spec_for(&slot.label, &slot.decl.title)
-            .ok_or(tauri::Error::WindowNotFound)?;
-        m.build_window(app, &spec, key)
+        let window = {
+            let st = app.state::<ManagerState>();
+            let mut m = st.lock();
+            let spec = m
+                .spec_for(&slot.label, &slot.decl.title)
+                .ok_or(tauri::Error::WindowNotFound)?;
+            m.build_window(app, &spec, key)?
+        };
+        crate::rex::all_agents::refresh_columns(app);
+        Ok(window)
     }
 
-    /// Its projects leave the All Agents list with it.
+    /// Its projects leave the All Agents list with it, and a project All Agents shows moves to
+    /// its next owner.
     fn closed(&self, app: &AppHandle, label: &str) {
         app.state::<ManagerState>().lock().closed(label);
         // During ⌘Q every window is being destroyed and the menu dies with the app.
         if !crate::manager::is_quitting(app) {
+            crate::rex::all_agents::refresh_columns(app);
             crate::rex::all_agents::emit_all_agents(app);
             let _ = crate::rebuild_menu(app);
         }

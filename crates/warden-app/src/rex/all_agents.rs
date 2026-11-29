@@ -173,6 +173,24 @@ pub fn select(app: &AppHandle, label: &str, key: &str) -> Result<(), String> {
 }
 
 /// Push window `label`'s snapshot (`warden:refresh`, label-stamped).
+/// Give every All Agents tab its shown project's column as the project's owner now holds it
+/// ([`WindowManager::refresh_all_agents_columns`](crate::manager::WindowManager::refresh_all_agents_columns))
+/// and repaint those windows: a window opening or closing can move a project's owner. Main
+/// thread; locks `ManagerState`, so callers must hold none.
+pub fn refresh_columns(app: &AppHandle) {
+    let st = app.state::<ManagerState>();
+    let dtos: Vec<_> = {
+        let mut m = st.lock();
+        m.refresh_all_agents_columns()
+            .into_iter()
+            .filter_map(|label| Some((m.init_dto(&label)?, label)))
+            .collect()
+    };
+    for (dto, label) in dtos {
+        let _ = app.emit_to(label.as_str(), "warden:refresh", dto);
+    }
+}
+
 fn refresh(app: &AppHandle, label: &str) {
     let dto = app.state::<ManagerState>().lock().init_dto(label);
     if let Some(dto) = dto {
