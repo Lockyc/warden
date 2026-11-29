@@ -784,6 +784,11 @@ impl Inner {
         };
         if !owns {
             if !take {
+                log::info!(
+                    "{pane_key}: not sized to {}x{}: warden doesn't own block {block_id}",
+                    size.cols,
+                    size.rows
+                );
                 return Ok(false);
             }
             let (seq, result) = client.call_seq_until(
@@ -806,6 +811,12 @@ impl Inner {
             json!({ "session_id": session_id, "block_id": block_id, "args": args }),
             deadline,
         )?;
+        log::info!(
+            "{pane_key}: sized block {block_id} to {}x{} ({})",
+            size.cols,
+            size.rows,
+            if take { "claim" } else { "owner resize" }
+        );
         self.lock().requested.insert(
             pane_key.to_owned(),
             Requested {
