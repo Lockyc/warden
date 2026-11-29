@@ -142,8 +142,9 @@ const ALL_AGENTS_MENU: &str = "Open the agent's project for this";
 /// Why Pop Out Tab can't act while All Agents is the active tab.
 const ALL_AGENTS_POP_OUT: &str = "All Agents can't pop out";
 
-/// Why ⌘D can't act while All Agents is the active tab: it has no config entry or scratch column.
-const ALL_AGENTS_SPLIT: &str = "All Agents can't split";
+/// Why ⌘D can't act while All Agents shows no agent: the split it makes is the shown agent's
+/// project's.
+const ALL_AGENTS_SPLIT: &str = "Show an agent first";
 
 /// A menu item's enabled state and title: `enabled` under `title`, or disabled with `why`
 /// beside it.
@@ -355,8 +356,9 @@ fn focused_split(app: &tauri::AppHandle) -> Option<Result<pane_menu::SplitKind, 
 /// there is an agent tab or a window to reopen, the agent-step items (Fork Agent Tab among them)
 /// while the step can act, Focus Left / Right Pane while there's a pane that way, and New Scratch
 /// Tab while it has a Rex scratch column, Suspend / Terminate Session outside a pop-out; ⌘W is
-/// titled for what it closes. With All Agents active the agent items, Split, Pop Out Tab and
-/// Suspend / Terminate Session are disabled with their reasons. A pop-out's one tab answers like any active tab. Runs on every menu
+/// titled for what it closes. With All Agents active the agent items, Pop Out Tab and Suspend /
+/// Terminate Session are disabled with their reasons, and Split and the scratch items act on the
+/// shown agent's project ([`split_kind`]). A pop-out's one tab answers like any active tab. Runs on every menu
 /// build, window focus, pane focus, tab activation, agent list change and scratch column change
 /// (a Rex view landing); locks `ManagerState`, so callers must not hold it.
 #[cfg(target_os = "macos")]
@@ -1221,10 +1223,12 @@ fn split_tab(
 
 /// What ⌘D would do on tab `id`: stack a shell on its focused Rex scratch block, or split the
 /// tab — or why it can't (a Rex session opened from the sidebar has no config entry to save a
-/// split to, nor All Agents). [`split_pane`] acts on it and the right-click menu shows it.
+/// split to, nor All Agents showing no agent). In All Agents both act on the shown agent's
+/// project: its column, and its config entry ([`config_tab`]). [`split_pane`] acts on it and the
+/// right-click menu shows it.
 #[cfg(target_os = "macos")]
 fn split_kind(reg: &registry::Registry, id: &str) -> Result<pane_menu::SplitKind, String> {
-    if id == registry::ALL_AGENTS_ID {
+    if id == registry::ALL_AGENTS_ID && reg.all_agents_selected().is_none() {
         return Err(ALL_AGENTS_SPLIT.into());
     }
     if reg.focused_rex_block(id).is_some() {
@@ -3700,12 +3704,64 @@ mod tests {
 
     #[cfg(target_os = "macos")]
     #[test]
-    fn all_agents_cant_split() {
+    fn all_agents_splits_once_an_agent_is_shown() {
+        use registry::{PaneIdx, ALL_AGENTS_ID};
         let mut reg = registry::Registry::new(std::ptr::null_mut(), manager::INITIAL_RECT);
         reg.add_all_agents();
         assert_eq!(
-            split_kind(&reg, registry::ALL_AGENTS_ID),
-            Err("All Agents can't split".to_owned())
+            split_kind(&reg, ALL_AGENTS_ID),
+            Err("Show an agent first".to_owned())
+        );
+        // An unsplit project's agent shown: ⌘D splits (saving the split to the project).
+        reg.select_all_agent(
+            "p::agent:k1",
+            rex::PaneTarget {
+                endpoint: rex_client::Endpoint::Unix("/x.sock".into()),
+                session_id: "session:s".into(),
+                block_id: "block:k1".into(),
+            },
+        )
+        .unwrap();
+        assert_eq!(
+            split_kind(&reg, ALL_AGENTS_ID),
+            Ok(pane_menu::SplitKind::Split)
+        );
+        // A split project's: from the main pane ⌘D splits, from a column block it stacks.
+        let mut p = surface::TabSpec {
+            colour: None,
+            id: "p".into(),
+            title: "P".into(),
+            dir: "/tmp".into(),
+            shell: String::new(),
+            startup: Some("amux".into()),
+            group: None,
+            probe: None,
+            kill: None,
+            suspend: None,
+            tree: false,
+            tree_path: Vec::new(),
+            split: None,
+            server: Some("local".into()),
+            resume: None,
+        };
+        p.split = Some(warden_config::Split {
+            side: warden_config::SplitSide::Right,
+            size: 0.4,
+            panes: vec![warden_config::StackPane {
+                size: 1.0,
+                startup: None,
+            }],
+        });
+        reg.set_all_agents_column(Some(&p), "P");
+        reg.land_column_block_for_test(ALL_AGENTS_ID, "b1");
+        assert_eq!(
+            split_kind(&reg, ALL_AGENTS_ID),
+            Ok(pane_menu::SplitKind::Split)
+        );
+        assert!(reg.focus_pane(ALL_AGENTS_ID, PaneIdx::Block(0)));
+        assert_eq!(
+            split_kind(&reg, ALL_AGENTS_ID),
+            Ok(pane_menu::SplitKind::Stack)
         );
     }
 

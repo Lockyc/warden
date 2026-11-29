@@ -1807,6 +1807,38 @@ impl Registry {
             .map(|c| c.spec.clone())
     }
 
+    /// Test-only: give tab `id`'s column one scratch tab holding the single Rex block `block`,
+    /// as a landed view of its session would.
+    #[cfg(test)]
+    pub fn land_column_block_for_test(&mut self, id: &str, block: &str) {
+        use crate::rex::layout::Frac;
+        let column = self
+            .tabs
+            .iter_mut()
+            .find(|t| t.id == id)
+            .and_then(|t| t.column.as_mut())
+            .expect("tab has a column");
+        column.sync(ColumnOpened {
+            endpoint: rex_client::Endpoint::Unix("/x.sock".into()),
+            session_id: "session:col".into(),
+            windows: vec![crate::rex::column::ScratchWindow {
+                window_id: "w1".into(),
+                label: "w1".into(),
+                layout: Layout::Block {
+                    block_id: block.into(),
+                    rect: Frac {
+                        x: 0.0,
+                        y: 0.0,
+                        w: 1.0,
+                        h: 1.0,
+                    },
+                },
+            }],
+            active: None,
+            revision: (0, 0),
+        });
+    }
+
     /// Test-only: the keys of tab `id`'s selected scratch tab's blocks, in layout order.
     #[cfg(test)]
     pub fn scratch_block_keys(&self, id: &str) -> Vec<String> {
