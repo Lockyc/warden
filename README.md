@@ -62,8 +62,9 @@ Each in full, with every key and shortcut: [docs/features.md](docs/features.md).
 - **Agent tabs.** A Rex tab lists its coding agents beside the main pane, with a summary of what
   the selected one is about, has covered so far, was asked, needs from you and last did. Agents sleep and wake with their
   conversation (asleep ones gather in an Asleep group at the top until they wake, and ones whose prompt cache has gone cold in a Cold Cache group below it), fork into a separate branch, and badge the tab when they need you.
-- **All Agents** — one row (`agents_tab = true`) lists every awake agent across your open
-  windows' Rex projects, grouped by project, and shows the one you select in place.
+- **All Agents** — one row at the top of the sidebar (`agents_tab = true`) lists every awake agent
+  across your open windows' Rex projects, grouped by project, and shows the one you select in place.
+  Each project's **+** opens a new agent there.
 - **Splits** — a second pane beside a tab's terminal, declared in the config or added with **⌘D**;
   on a Rex tab, a column of scratch shells.
 - **Pop out** a whole tab (**⌘⇧O**) into its own window — terminals, agents and scratch column,

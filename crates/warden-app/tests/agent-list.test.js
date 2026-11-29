@@ -149,7 +149,7 @@ test("the All Agents list, empty or not, neither drags, regroups nor opens new a
     assert.strictEqual(agentAllowsDrag(dto), false);
     assert.strictEqual(agentDragReason(dto), "Reorder agents in their project");
     assert.strictEqual(agentGroupReason(dto), "Open the agent's project for this");
-    assert.strictEqual(agentNewReason(dto), "New agents open in a project");
+    assert.strictEqual(agentNewReason(dto), "Use + beside a project");
   }
   assert.strictEqual(agentAllowsDrag(project), true);
   assert.strictEqual(agentDragReason(project), null);

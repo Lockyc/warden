@@ -421,6 +421,10 @@
       .a-caret { color: #7d8590; }
       .a-gname { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .a-group .cc-attention { margin-left: auto; }
+      .a-gadd { flex: none; display: flex; margin-left: auto; padding: 2px; border: 0; border-radius: 4px;
+        background: none; color: #7d8590; cursor: pointer; }
+      .a-gadd:hover { background: #22272e; color: #c3ccd8; }
+      .a-group .cc-attention + .a-gadd { margin-left: 0; }
       .a-group .a-count { color: #6b7280; font-weight: 400; }
       /* The Asleep and Cold Cache headers are a row's height, so they read and click like a tab. */
       .a-group.apart-head { min-height: calc(var(--agents-row-font) * 2.5 + 8px); box-sizing: border-box;
@@ -1409,6 +1413,7 @@
             suspendable: !!t.has_suspend,
             startable: !!t.has_cmd, // presence dot can restart a dead session by re-running `cmd`
             warn: t.warn || false, // the reason the tab can't open: the ⚠'s hover text
+            pinned: !!t.all_agents, // All Agents holds the top of the sidebar, above Open
           })),
         };
       }
@@ -2289,8 +2294,8 @@
         return h;
       }
 
-      // An All Agents project heading (`agentGroupsForAll`): its title on its colour's swatch, and
-      // the amber dot while an agent in it needs you.
+      // An All Agents project heading (`agentGroupsForAll`): its title on its colour's swatch, the
+      // amber dot while an agent in it needs you, and `+`, which opens an agent tab in that project.
       function agentProjectHeader(p) {
         const h = agentEl("div", "a-group");
         h.classList.toggle("amber", p.amber);
@@ -2299,6 +2304,11 @@
         swatch.style.background = p.colour;
         h.append(swatch, agentEl("span", "a-gname", p.title));
         if (p.amber) h.append(agentControls.attention(true));
+        const add = agentButton("", () => agentCall("agent_new", { tabId: p.project }), "a-gadd");
+        add.append(agentIcon("add"));
+        add.title = "New agent tab in " + p.title;
+        add.setAttribute("aria-label", add.title);
+        h.append(add);
         return h;
       }
       function groupHeader(tab, g) {

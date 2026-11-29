@@ -27,8 +27,8 @@ const agentAllowsDrag = (dto) => agentDragReason(dto) === null;
 // Why a row of list `dto` can't change group, else `null`: groups are each project's own.
 const agentGroupReason = (dto) => (agentIsAll(dto) ? "Open the agent's project for this" : null);
 
-// Why list `dto`'s `+` can't open an agent tab, else `null`.
-const agentNewReason = (dto) => (agentIsAll(dto) ? "New agents open in a project" : null);
+// Why list `dto`'s `+` can't open an agent tab, else `null`: All Agents' open from their project's heading.
+const agentNewReason = (dto) => (agentIsAll(dto) ? "Use + beside a project" : null);
 
 // The All Agents selection: `shown` is highlighted, `snap` is the latest snapshot's
 // `agents_selected`, and `pending` a clicked key whose `all_agents_select` hasn't answered. While
