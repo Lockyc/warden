@@ -938,6 +938,34 @@ than re-deriving the state from the web.
   - **Hacker News:** "Program Resume Protocol (OSC 7577)" (11-25) and "Ask HN: What do you all think
     of Rex" (11-26). No press.
   - Nothing new on OSC 7501 from tmux, Claude Code or Codex. Codex is on `0.174.0-alpha.9`.
+- **2026-11-30**: a Ghostty app-layer fix that reaches warden's embed; nothing moves the unlock.
+  There's no devlog, YouTube upload, docs change (36 pages, attach and protocol searches
+  unchanged), new GitHub repo or press, and no Server & CLI release after `preview.25` or Mac
+  release after `preview.37`.
+  - **Ghostty main fixes surface messages delivered to the wrong surface** (#15390, 11-28). A
+    message queued in the app mailbox could outlive its surface; if a new surface was allocated at
+    the same address, `hasSurface` passed and the stale message reached the new surface. Messages
+    now carry a surface id. #15388 frees the heap payloads (Kitty clipboard requests, large
+    clipboard writes, pwd changes) of messages dropped because their surface had closed; they
+    leaked before. Both are in `src/App.zig` and `src/apprt/surface.zig`, which the embedded
+    runtime shares, and warden frees and creates surfaces on every unload and spawn. #15394 fixes
+    CoreText objects leaked by the CF release thread. Main is 95 commits past warden's `2474129`;
+    of the watched files only `vt/unicode.h` and `vt/version.h` changed, and `ghostty.h`,
+    `embedded.zig` and `snapshot/` are untouched. No tag after `vt-1.0.2`, no app release after
+    v1.4.0.
+  - **OSC 7577 adopters**: Bubble Tea (Alasdair Monk, X, 11-26) and tuios' `progresume` wrapper
+    (HN, 11-26). The Discord marks resume with direnv, with a wrapper-script login shell and with
+    Node programs that set `process.title` as completed. `CLAUDE_CONFIG_DIR` stays deferred on
+    Linux and active on macOS, so the FOLLOWUPS blocker on reading `program_resume_records` holds.
+  - **Rex on X** (Hashimoto, 11-23 and 11-26): the Windows server moved to beta for every Discord
+    member, Linux and FreeBSD servers ship publicly "soon" with clients later, and the iOS app's
+    App Store listing hints that a full public release is close.
+  - **Discord feedback** (community MCP, since 11-28): "overnight update kills all rex sessions"
+    (macOS, active), twice for one tester, so an in-app update can still end every session.
+    "segfault in libghostty on NixOS while several panes are running Claude Code" (Server
+    `preview.23`, active). "Restore per-pane shell history along with the layout" (active).
+  - Nothing new on OSC 7501 from tmux (3.8, latest tag), Claude Code (2.1.332) or Codex
+    (`0.174.0-alpha.9`).
 
 ## What this changes here
 
