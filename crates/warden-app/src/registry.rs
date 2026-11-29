@@ -6273,7 +6273,11 @@ mod tests {
         assert_eq!(r.locate_key(&key).map(|(t, _, _)| t).as_deref(), Some("p"));
         assert_eq!(
             r.rex_column(ALL_AGENTS_ID),
-            Some((secondary_id("p"), PathBuf::from("/tmp"), "local".to_string())),
+            Some((
+                secondary_id("p"),
+                PathBuf::from("/tmp"),
+                "local".to_string()
+            )),
             "All Agents acts on p's column session, on p's server"
         );
         assert_eq!(
