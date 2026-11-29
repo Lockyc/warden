@@ -1336,6 +1336,12 @@
         const all = dto.tabs.find((t) => t.all_agents);
         agentAllId = all ? all.id : null;
         agentShowAll(all ? all.agents_selected ?? null : null);
+        // A column of another project (All Agents showing another agent's) drops the drag made on
+        // the last one, whatever their declared sizes.
+        dto.tabs.forEach((t) => {
+          const was = columnById.get(t.id);
+          if (was && t.column && was.pane_key !== t.column.pane_key) ratioOverride.delete(t.id);
+        });
         columnById.clear();
         dto.tabs.forEach((t) => { if (t.column) columnById.set(t.id, t.column); });
         // A drag in progress goes on showing its own layout; a released one until the snapshot

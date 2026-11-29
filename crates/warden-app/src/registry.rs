@@ -181,6 +181,9 @@ pub struct ColumnDto {
     pub rex: bool,
     /// Why the strip's `+` (New Scratch Tab) can't act yet, or `None`.
     pub new_blocked: Option<String>,
+    /// The column's Rex pane key — for All Agents, its shown project's: which project's column
+    /// this is.
+    pub pane_key: String,
 }
 
 /// Why a Rex column whose open hasn't landed can't take a new scratch tab or pop out yet.
@@ -780,6 +783,7 @@ impl Column {
             dividers: tab.map(|t| t.layout.dividers()).unwrap_or_default(),
             rex: self.is_rex(),
             new_blocked: self.change_blocked().map(str::to_owned),
+            pane_key: self.pane_key.clone(),
         }
     }
 }
@@ -6271,6 +6275,11 @@ mod tests {
             r.rex_column(ALL_AGENTS_ID),
             Some((secondary_id("p"), PathBuf::from("/tmp"), "local".to_string())),
             "All Agents acts on p's column session, on p's server"
+        );
+        assert_eq!(
+            all_agents_dto(&r).column.unwrap().pane_key,
+            secondary_id("p"),
+            "the snapshot names whose column it shows"
         );
         let mut on = r.columns_on("local", "session:col");
         on.sort();
