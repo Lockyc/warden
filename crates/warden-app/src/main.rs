@@ -1426,7 +1426,9 @@ fn on_pane_menu(app: &tauri::AppHandle, target: pane_menu::Target) {
 fn save_tab_split(app: &tauri::AppHandle, label: &str, tab: &str, edit: split_write::SplitEdit) {
     use tauri::{Emitter, Manager};
     let state = app.state::<ManagerState>();
-    let saved = config_tab(&state.lock(), label, tab).and_then(|(title, t)| {
+    // Its own statement, so the lock is released before the file is read and written.
+    let found = config_tab(&state.lock(), label, tab);
+    let saved = found.and_then(|(title, t)| {
         let size = match edit {
             split_write::SplitEdit::Size(s) => split_write::stored_size(s),
             _ => split_write::current_inherited_size(&title, &t)?,
@@ -3557,7 +3559,20 @@ fn main() {
                                         // the home surface's error. Lock released: the set builds
                                         // through `WardenHost`, which takes it.
                                         set.apply(&wh, decls);
-                                        st.lock().record_all_sessions(&wh);
+                                        let mut m = st.lock();
+                                        // The windows just opened or closed can move a shown
+                                        // project's owner: All Agents follows it.
+                                        for label in m.refresh_all_agents_columns() {
+                                            if let Some(dto) = m.init_dto(&label) {
+                                                let _ = wh.emit_to(
+                                                    label.as_str(),
+                                                    "warden:refresh",
+                                                    dto,
+                                                );
+                                            }
+                                        }
+                                        m.record_all_sessions(&wh);
+                                        drop(m);
                                         rex::lifecycle::watch_projects(&wh);
                                     }
                                     // Opt-in tidy: rewrite the file formatted. Diff-guarded in
