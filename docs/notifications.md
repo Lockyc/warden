@@ -13,8 +13,8 @@ tab that raised them: an **amber badge** on the tab row, and — for a desktop n
 that isn't the visible one — a **native macOS banner**. The path is `libghostty action_cb` → a
 seam-neutral `SurfaceEvent` → `notify.rs::handle` → `raise` → badge (`warden:notify`, kept on
 disk by `unread.rs` until seen) +
-shell-core's `banner::fire` (`UNUserNotificationCenter`); a hidden agent tab needing you banners
-through `notify::agent_banner` (`docs/rex.md`). See the module docs in `crates/warden-app/src/notify.rs`.
+shell-core's `banner::fire` (`UNUserNotificationCenter`). An agent tab's own signals are dropped:
+its need badges from the agent list and banners through `notify::agent_banner` (`docs/rex.md`). See the module docs in `crates/warden-app/src/notify.rs`.
 
 ## Footgun: a missing banner is almost never a warden bug
 

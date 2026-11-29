@@ -8,6 +8,11 @@
 //! looking at it, there's nothing to notify. This is what replaces agentmux's direct `osascript`
 //! call — the signal now flows through the terminal and lands on the right tab.
 //!
+//! An agent tab's surface is the exception: its signals are dropped, because its agent list
+//! decides whether it needs you (`rex::attention`). Its block is often shown by two surfaces (its
+//! project tab's and All Agents'), and a badge latched on the hidden one outlives the agent
+//! being seen.
+//!
 //! The banner is shell-core's `banner`, stamped with its originating `(window label, tab id)` and,
 //! for an agent tab, the agent as its `context`; a click surfaces the terminal that raised it
 //! (`focus_window_tab`), even from the background.
@@ -166,6 +171,10 @@ fn handle(app: &AppHandle, event: SurfaceEvent) {
         dbglog("handle: surface not located (unloaded?) -> dropped");
         return; // surface not found (e.g. just unloaded) — drop the signal
     };
+    if at.agent {
+        dbglog("handle: an agent tab's surface -> dropped (its agent list owns its attention)");
+        return;
+    }
     // A desktop notification (OSC 9/777) additionally raises a macOS banner; a bare bell only
     // badges (no text to show, and bells are frequent enough that banners would be noise).
     let banner = match event.signal {
@@ -237,15 +246,21 @@ struct Located {
     visible: bool,
     /// The pop-out's origin, whose placeholder row badges too.
     origin: Option<crate::manager::PopOrigin>,
+    /// Whether the surface is an agent tab's ([`Registry::is_agent_surface`]).
+    ///
+    /// [`Registry::is_agent_surface`]: crate::registry::Registry::is_agent_surface
+    agent: bool,
 }
 
 fn locate(app: &AppHandle, surface_id: usize) -> Option<Located> {
-    let (label, tab, shown, origin) = {
+    let (label, tab, shown, origin, agent) = {
         let st = app.state::<ManagerState>();
         let m = st.lock();
         let (label, tab, shown) = m.locate_surface(surface_id)?;
-        let origin = m.windows.get(&label).and_then(|ws| ws.origin.clone());
-        (label, tab, shown, origin)
+        let ws = m.windows.get(&label);
+        let origin = ws.and_then(|ws| ws.origin.clone());
+        let agent = ws.is_some_and(|ws| ws.registry.is_agent_surface(surface_id));
+        (label, tab, shown, origin, agent)
     };
     let focused = app
         .get_window(&label)
@@ -256,6 +271,7 @@ fn locate(app: &AppHandle, surface_id: usize) -> Option<Located> {
         tab,
         visible: shown && focused,
         origin,
+        agent,
     })
 }
 

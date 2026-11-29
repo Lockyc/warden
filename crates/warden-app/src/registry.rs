@@ -2355,6 +2355,19 @@ impl Registry {
         })
     }
 
+    /// Whether key `key` names an agent tab's slot here: a Rex main pane's agent, or one All
+    /// Agents shows.
+    pub fn is_agent_key(&self, key: &str) -> bool {
+        self.locate_key(key)
+            .is_some_and(|(_, _, agent)| agent.is_some())
+    }
+
+    /// Whether live surface `surface_id` is an agent tab's ([`is_agent_key`](Self::is_agent_key)).
+    pub fn is_agent_surface(&self, surface_id: usize) -> bool {
+        self.surface_key(surface_id)
+            .is_some_and(|key| self.is_agent_key(&key))
+    }
+
     /// The Rex pane key of live surface `surface_id` ([`surface_key`](Self::surface_key)): what
     /// its size claims and exit check name. For an All Agents surface that is the agent's own
     /// ([`agent_pane_key`]); for a column block's, its column's ([`Column::rex_key`]). `None` for
@@ -5464,6 +5477,16 @@ mod tests {
         assert_eq!(at("t"), Some(("t".to_string(), PaneIdx::Primary, None)));
         assert_eq!(at(&agent_key("t", "zz")), None);
         assert_eq!(agent_key("t", "r1"), "t::agent:r1");
+    }
+
+    #[test]
+    fn only_an_agents_key_is_an_agents() {
+        let mut r = landed_column(vec![scratch("w1", &["a"])]);
+        r.force_agents("t", &["r1"], Some("r1"));
+        assert!(r.is_agent_key(&agent_key("t", "r1")));
+        assert!(!r.is_agent_key("t::2#a"), "a scratch block");
+        assert!(!r.is_agent_key("t"), "the main pane's own slot");
+        assert!(!r.is_agent_key(&agent_key("t", "zz")), "no such agent");
     }
 
     #[test]
