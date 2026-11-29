@@ -63,7 +63,8 @@ Each in full, with every key and shortcut: [docs/features.md](docs/features.md).
   the selected one is about, has covered so far, was asked, needs from you and last did. Agents sleep and wake with their
   conversation (asleep ones gather in an Asleep group at the top until they wake, and ones whose prompt cache has gone cold in a Cold Cache group below it), fork into a separate branch, and badge the tab when they need you.
 - **All Agents** — one row at the top of the sidebar (`agents_tab = true`) lists every awake agent
-  across your open windows' Rex projects, grouped by project, and shows the one you select in place.
+  across your open windows' Rex projects, grouped by project, and shows the one you select in place,
+  with its project's scratch column beside it.
   Each project's **+** opens a new agent there.
 - **Splits** — a second pane beside a tab's terminal, declared in the config or added with **⌘D**;
   on a Rex tab, a column of scratch shells.
