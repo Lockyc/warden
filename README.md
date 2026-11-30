@@ -14,7 +14,7 @@ and reloads when you save it. A tab runs whatever you give it: a shell, a build 
 a coding agent. Agents on a Rex server (Superlogical's server-side terminal multiplexer) keep
 running when warden quits, and Rex is optional: a tab without one is a plain terminal.
 
-![Two warden windows, personal behind work. The work window: the sidebar of grouped project tabs, the planning tab's agent list (one needs you, one asleep), a Claude Code agent's plan in the main pane with the asked/doing/said summary below it, and a scratch shell column on the right](docs/screenshot.png)
+![Two warden windows, personal behind work. The work window: the sidebar of grouped project tabs, the planning tab's agent list (one needs you, one asleep), a Claude Code agent's plan in the main pane with the asked/doing/said summary below it, and a scratch shell column on the right](docs/screenshots/warden.png)
 
 ## Install
 
@@ -74,9 +74,9 @@ Each in full, with every key and shortcut: [docs/features.md](docs/features.md).
   whether a tab's session is running, restorable or gone, and the dot restarts it in place.
 - **Clickable links**, screened first: ⌘-click opens web and mail links, asks before a custom
   scheme, and refuses anything that could run code.
-- **Notifications** — a background tab that rings the bell or sends a desktop notification gets an
-  amber badge, kept across a restart until you look at the tab, and, for a notification, a macOS
-  banner.
+- **Notifications** — a background plain tab or scratch pane that rings the bell or sends a desktop
+  notification gets an amber badge, kept across a restart until you look at the tab, and, for a
+  notification, a macOS banner; an agent tab leaves that to its agent list.
 - **Sidebar search** (**⌘⇧F**), a collapsible sidebar (**⌃⌘S**), and **⌘1–⌘9** to jump between
   tabs.
 
@@ -223,7 +223,6 @@ Needs the Tauri CLI (`cargo install tauri-cli --version ^2`) and [`just`](https:
 
 ```sh
 git clone https://github.com/lockyc/warden && cd warden
-just hooks        # once per clone: enable .githooks
 just run          # launch against examples/config.toml (never touches your real config)
 just test         # workspace tests
 just gate         # the full pre-merge gate
@@ -233,10 +232,8 @@ just install      # build, install to /Applications, and relaunch
 `examples/config.toml` points at the mock project tree in
 [`examples/projects/`](examples/projects/README.md). A source build is ad-hoc signed; `just install`
 re-signs it with your *Developer ID Application* certificate when one is in your keychain, which
-on macOS 26 avoids slow command launches. warden builds on three pinned shared crates —
-[chrome-core](https://github.com/lockyc/chrome-core), [config-core](https://github.com/lockyc/config-core)
-and [shell-core](https://github.com/lockyc/shell-core). The crate layout, working against a local
-core and the release process: [CLAUDE.md](CLAUDE.md) and [docs/releasing.md](docs/releasing.md).
+on macOS 26 avoids slow command launches. Crate layout, branch model and release process:
+[CLAUDE.md](CLAUDE.md).
 
 ## License
 
