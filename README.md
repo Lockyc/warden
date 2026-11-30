@@ -11,8 +11,9 @@
 A terminal app that keeps every project open where you left it. One TOML file declares windows —
 say, work and personal — and the project tabs inside them; warden builds itself from that file
 and reloads when you save it. A tab runs whatever you give it: a shell, a build watcher, a TUI or
-a coding agent. Agents on a Rex server (Superlogical's server-side terminal multiplexer) keep
-running when warden quits, and Rex is optional: a tab without one is a plain terminal.
+a coding agent. Coding agents get their own list per project, and an All Agents view across them,
+with a live summary of what each is doing and needs; on a Rex server (Superlogical's server-side
+terminal multiplexer) they keep running when warden quits. Without Rex, a tab is a plain terminal.
 
 ![Two warden windows, personal behind work. The work window: the sidebar of grouped project tabs, the planning tab's agent list (one needs you, one asleep), a Claude Code agent's plan in the main pane with the asked/doing/said summary below it, and a scratch shell column on the right](docs/screenshots/warden.png)
 
