@@ -952,7 +952,7 @@ than re-deriving the state from the web.
     CoreText objects leaked by the CF release thread. Main is 95 commits past warden's `2474129`;
     of the watched files only `vt/unicode.h` and `vt/version.h` changed, and `ghostty.h`,
     `embedded.zig` and `snapshot/` are untouched. No tag after `vt-1.0.2`, no app release after
-    v1.4.0.
+    v1.4.0. warden revendored both libraries to main `1d15433` the same day.
   - **OSC 7577 adopters**: Bubble Tea (Alasdair Monk, X, 11-26) and tuios' `progresume` wrapper
     (HN, 11-26). The Discord marks resume with direnv, with a wrapper-script login shell and with
     Node programs that set `process.title` as completed. `CLAUDE_CONFIG_DIR` stays deferred on
