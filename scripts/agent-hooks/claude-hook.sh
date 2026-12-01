@@ -23,7 +23,10 @@
 #
 # Claude Code runs a hook in its own session with no controlling terminal, so `/dev/tty` can't be
 # opened (and `[ -w /dev/tty ]` is true regardless, mode 666). The agent itself holds the
-# terminal: walk up from the parent to the first process with a tty and write to that device.
+# terminal, so the hook writes to the tty of `$CLAUDE_PID`, the Claude Code process it runs for.
+# A `claude` the agent starts through its own tools (`claude -p` in a script) inherits
+# `$REX_BLOCK` but has no tty, so it writes nothing: its session id must never replace the
+# agent's resume command, nor its prompts the agent's rows.
 
 input=$(cat)
 [ -n "$REX_BLOCK" ] || exit 0
@@ -34,22 +37,11 @@ field() {
 		sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p"
 }
 
-tty=
-pid=$PPID
-hops=0
-while [ "$hops" -lt 8 ] && [ -n "$pid" ] && [ "$pid" -gt 1 ] 2>/dev/null; do
-	t=$(ps -o tty= -p "$pid" 2>/dev/null | tr -d ' ')
-	case $t in
-	'' | '??' | '?') ;;
-	*)
-		tty=$t
-		break
-		;;
-	esac
-	pid=$(ps -o ppid= -p "$pid" 2>/dev/null | tr -d ' ')
-	hops=$((hops + 1))
-done
-[ -n "$tty" ] || exit 0
+[ -n "$CLAUDE_PID" ] || exit 0
+tty=$(ps -o tty= -p "$CLAUDE_PID" 2>/dev/null | tr -d ' ')
+case $tty in
+'' | '??' | '?') exit 0 ;;
+esac
 esc=$(printf '\033')
 
 # One printf of the whole sequence: one write, so the agent's own output can't split it.
