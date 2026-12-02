@@ -1617,6 +1617,7 @@ fn stop_flow(
 /// `label` to confirm and nothing happens yet; otherwise the tab lets go of its surfaces in every
 /// window ([`let_go`]) and a worker sleeps it ([`RexHub::sleep_project`]), then its list and dot
 /// repaint (the ghost, while it holds asleep agents). A failure goes to `label`'s error banner.
+/// Refused while an update is under way on its server.
 pub fn sleep_project(
     app: &AppHandle,
     label: &str,
@@ -1633,6 +1634,12 @@ pub fn sleep_project(
             _ => return Err("that tab isn't on a Rex server".into()),
         }
     };
+    if app
+        .try_state::<RexHub>()
+        .is_some_and(|h| h.is_updating(&server))
+    {
+        return Err(format!("Rex server {server}: {UPDATING}"));
+    }
     let (app, label, tab_id) = (app.clone(), label.to_owned(), tab_id.to_owned());
     let accepted = accepted.to_vec();
     worker("warden-project-sleep", move || {
@@ -1935,26 +1942,36 @@ fn stop_server(
                     Ok(Slept::Unconfirmed(_)) => Some(Wakes::PutBack),
                     Err(e) => e.old_server_up().then_some(Wakes::PutBack),
                 };
-                // The wakes hold the update's mark until the last has ended.
+                let mut ask: Option<Then> = match &result {
+                    Ok(Slept::Unconfirmed(now)) => {
+                        let (app, label, server, now) =
+                            (main.clone(), label.clone(), server.clone(), now.clone());
+                        Some(Box::new(move || {
+                            confirm(&app, &label, after.confirm(&server), &now)
+                        }))
+                    }
+                    _ => None,
+                };
+                // The wakes hold the update's mark until the last has ended, and a confirm waits
+                // for them, so it is never answered while the mark refuses it.
                 let update = match (update, wakes) {
                     (Some(u), Some(wakes)) => {
-                        reload_and_wake(&main, &label, u, &plan.sleep, wakes);
+                        reload_and_wake(&main, &label, u, &plan.sleep, wakes, ask.take());
                         None
                     }
                     (u, _) => u,
                 };
-                match result {
-                    Ok(Slept::Done) => {}
-                    Ok(Slept::Unconfirmed(now)) => {
-                        confirm(&main, &label, after.confirm(&server), &now)
-                    }
-                    Err(e) => fail(&main, &label, &after.failed(&server, e)),
+                if let Err(e) = &result {
+                    fail(&main, &label, &after.failed(&server, e));
                 }
                 for p in &projects {
                     emit_agents(&main, p);
                 }
                 super::spawn::hub_changed(&main, Some(&server));
                 drop(update);
+                if let Some(ask) = ask {
+                    ask();
+                }
                 crate::sync_server_menu(&main);
             });
         }
@@ -1970,11 +1987,20 @@ fn stop_server(
 /// another tab since ([`restores`]) — the focused window last, so keyboard focus ends there. Then
 /// each agent record of `wake` wakes in its tab's owning window, a tab that isn't loaded included
 /// (the wake runs on its Rex session, as an All Agents row's does): one worker per project wakes
-/// its records in turn, the one it showed selected last so it ends selected ([`wake_order`]). A
-/// project no window holds keeps its agents asleep. The wakes that fail reach each window's error
-/// banner as one message once all have ended, and the rest still wake. The update's mark
-/// ([`UpdateRun`]) is held until then, so nothing stops or updates the server mid-wake.
-fn reload_and_wake(app: &AppHandle, label: &str, update: Update, wake: &[String], why: Wakes) {
+/// its records in turn, the one it showed selected last so it ends selected ([`wake_order`]); only
+/// the records still asleep wake ([`asleep_among`]), so one a put-back never slept keeps its
+/// selection. A project no window holds keeps its agents asleep. The wakes that fail reach each
+/// window's error banner as one message once all have ended, and the rest still wake. The
+/// update's mark ([`UpdateRun`]) is held until then, so nothing stops or updates the server
+/// mid-wake; `then` runs once it is cleared.
+fn reload_and_wake(
+    app: &AppHandle,
+    label: &str,
+    update: Update,
+    wake: &[String],
+    why: Wakes,
+    then: Option<Then>,
+) {
     let focused = crate::focused_label(app).unwrap_or_else(|| label.to_owned());
     let mut refreshed: Vec<String> = Vec::new();
     let mut shown = Vec::new();
@@ -2036,19 +2062,24 @@ fn reload_and_wake(app: &AppHandle, label: &str, update: Update, wake: &[String]
             serde_json::json!({ "label": l, "id": id }),
         );
     }
-    let Some(store) = app.try_state::<Mutex<AgentStore>>() else {
-        return;
-    };
     let Update { selected, _run, .. } = update;
-    let order = {
-        let store = lock(&store);
-        wake_order(wake, |id| store.project_of_record(id), &selected)
+    let order = match app.try_state::<Mutex<AgentStore>>() {
+        Some(store) => {
+            let store = lock(&store);
+            let asleep = asleep_among(&store, wake);
+            wake_order(&asleep, |id| store.project_of_record(id), &selected)
+        }
+        None => Vec::new(),
     };
     let wakes = order.iter().map(|(_, ids)| ids.len()).sum();
     if wakes == 0 {
+        drop(_run);
+        if let Some(then) = then {
+            then();
+        }
         return;
     }
-    let batch = WakeBatch::new(app, wakes, why, _run);
+    let batch = WakeBatch::new(app, wakes, why, _run, then);
     for (tab, ids) in order {
         let owner = {
             let st = app.state::<ManagerState>();
@@ -2091,6 +2122,21 @@ fn wake_order(
         all.sort_by_key(|id| selected.contains(id));
     }
     order
+}
+
+/// Which of records `ids` are asleep now.
+fn asleep_among(store: &AgentStore, ids: &[String]) -> Vec<String> {
+    ids.iter()
+        .filter(|id| {
+            store.project_of_record(id).is_some_and(|p| {
+                store
+                    .records(&p)
+                    .iter()
+                    .any(|r| r.id == **id && r.state == RecordState::Asleep)
+            })
+        })
+        .cloned()
+        .collect()
 }
 
 /// Which of records `ids` is the one its project shows selected.
@@ -2179,23 +2225,29 @@ struct WakeTally {
     failed: Vec<(String, Vec<String>)>,
     /// The update's mark, dropped once the last wake has ended.
     run: Option<UpdateRun>,
+    /// Run once the mark is cleared: a put-back's re-confirm.
+    then: Option<Then>,
 }
 
+/// Work to run once an update's wakes have ended ([`WakeBatch`]).
+type Then = Box<dyn FnOnce() + Send>;
+
 impl WakeBatch {
-    fn new(app: &AppHandle, wakes: usize, why: Wakes, run: UpdateRun) -> Self {
+    fn new(app: &AppHandle, wakes: usize, why: Wakes, run: UpdateRun, then: Option<Then>) -> Self {
         WakeBatch(std::sync::Arc::new(Mutex::new(WakeTally {
             app: app.clone(),
             left: wakes,
             why,
             failed: Vec::new(),
             run: Some(run),
+            then,
         })))
     }
 
     /// One wake ended — `failed` `(window, what, reason)` when it failed. The last to end posts
-    /// the banners and clears the update's mark, with the tally unlocked.
+    /// the banners, clears the update's mark and runs `then`, with the tally unlocked.
     fn ended(&self, failed: Option<(String, String, String)>) {
-        let (app, why, failed, run) = {
+        let (app, why, failed, run, then) = {
             let mut t = lock(&self.0);
             if let Some((window, what, reason)) = failed {
                 log::warn!(
@@ -2216,6 +2268,7 @@ impl WakeBatch {
                 t.why,
                 std::mem::take(&mut t.failed),
                 t.run.take(),
+                t.then.take(),
             )
         };
         for (window, reasons) in failed {
@@ -2224,6 +2277,9 @@ impl WakeBatch {
             }
         }
         drop(run);
+        if let Some(then) = then {
+            then();
+        }
     }
 }
 
@@ -5297,6 +5353,22 @@ mod tests {
             order,
             vec![want("A", &["a2", "a3", "a1"]), want("B", &["b1", "b2"])]
         );
+    }
+
+    #[test]
+    fn a_put_back_wakes_only_what_is_asleep() {
+        let s = store(vec![
+            record("slept", RecordState::Asleep, None, Some("r")),
+            record(
+                "never-slept",
+                RecordState::Live,
+                Some("window:2"),
+                Some("r"),
+            ),
+            record("closed", RecordState::Closed, None, Some("r")),
+        ]);
+        let ids = ["slept", "never-slept", "closed", "gone"].map(String::from);
+        assert_eq!(super::asleep_among(&s.lock().unwrap(), &ids), ["slept"]);
     }
 
     #[test]
