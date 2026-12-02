@@ -1762,6 +1762,33 @@ fn summary_pulled_on_attach() {
 }
 
 #[test]
+fn background_turn_without_needs_reads_working() {
+    let (fake, _) = windowed(&[("window:1", "main", "block:new")]);
+    fake.on(PROGRAM_STATUS, |_, _| {
+        Reply::ok(json!({"records": [
+            {"state": "working", "msg": "Running subagents", "updated_at": "2026-11-07T00:00:00Z"},
+            {"id": "warden/said", "state": "idle", "msg": "Wave 1 dispatched.",
+             "updated_at": "2026-11-07T00:00:00Z"},
+            {"id": "warden/background", "state": "idle", "msg": "2 agents",
+             "updated_at": "2026-11-07T00:00:00Z"},
+        ]}))
+    });
+    let dir = tempfile::tempdir().unwrap();
+    let (hub, _) = hub_on(fake.endpoint(), &dir);
+    hub.ensure_session("tab-a", "local", Path::new("/w"), None, "w · main")
+        .expect("ensure_session");
+    eventually("the pulled rows", || {
+        hub.block_status("block:new")
+            .is_some_and(|s| s.background.is_some())
+    });
+    // A status message ending a turn while its subagents run asks nothing of you.
+    assert_eq!(
+        hub.block_status("block:new").map(|s| s.state),
+        Some(AgentState::Working)
+    );
+}
+
+#[test]
 fn title_change_updates_status_title() {
     let (fake, _) = windowed(&[("window:1", "main", "block:new")]);
     let dir = tempfile::tempdir().unwrap();

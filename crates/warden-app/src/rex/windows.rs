@@ -231,9 +231,15 @@ impl Tracked {
             &self.cache,
         ];
         let (state, kind, msg, at) = match &self.record.value {
-            // A turn that ended with background work still running: Claude Code reads working
-            // until that work ends, and [`BACKGROUND`] lives from Stop to the next prompt.
-            Some(r) if r.state == AgentState::Working && self.background.value.is_some() => {
+            // A turn that ended with background work still running, waiting on you: Claude Code
+            // reads working until that work ends, [`BACKGROUND`] lives from Stop to the next
+            // prompt, and [`NEEDS`] holds what the turn's digest found it waiting on. Without a
+            // need, the turn was a status message and the agent is still working.
+            Some(r)
+                if r.state == AgentState::Working
+                    && self.background.value.is_some()
+                    && self.needs.value.is_some() =>
+            {
                 (AgentState::Done, None, r.msg.clone(), r.at.clone())
             }
             Some(r) => (
