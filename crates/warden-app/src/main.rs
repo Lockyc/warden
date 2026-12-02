@@ -195,11 +195,27 @@ struct AgentMenu(std::sync::Mutex<Option<AgentItems>>);
 /// server.
 const MENU_SLEEP_SERVER: &str = "warden:sleep-server:";
 
-/// The Sleep Server items by server, kept from the last menu build so their enabled state and
-/// reason follow the hub's connections without a rebuild ([`sync_server_menu`]).
+/// Tab ▸ Update Rex Server: this Mac's Rex server to Rex.app's newer one.
+const MENU_UPDATE_SERVER: &str = "warden:update-server";
+const UPDATE_SERVER_TITLE: &str = "Update Rex Server";
+
+/// The Sleep Server items by server and the Update Rex Server item, kept from the last menu build
+/// so their enabled state and reason follow the hub's connections without a rebuild
+/// ([`sync_server_menu`]).
 #[cfg(target_os = "macos")]
 #[derive(Default)]
-struct ServerMenu(std::sync::Mutex<Vec<(String, tauri::menu::MenuItem<tauri::Wry>)>>);
+struct ServerMenu(std::sync::Mutex<ServerItems>);
+
+#[cfg(target_os = "macos")]
+#[derive(Default, Clone)]
+struct ServerItems {
+    sleep: Vec<(String, tauri::menu::MenuItem<tauri::Wry>)>,
+    update: Option<tauri::menu::MenuItem<tauri::Wry>>,
+}
+
+/// The Rex.app server build last announced by a banner ([`announce_update`]), by build time.
+#[cfg(target_os = "macos")]
+static ANNOUNCED_UPDATE: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
 
 /// Every Rex server warden knows: named by a tab in an open window, the store, or the hub — sorted.
 #[cfg(target_os = "macos")]
@@ -223,7 +239,10 @@ fn rex_servers(app: &tauri::AppHandle) -> Vec<String> {
 }
 
 /// Enable each Sleep Server item while its server can sleep, else disable it with the reason
-/// beside its name ([`rex::RexHub::stoppable`]). Main thread: off it `set_enabled` waits on it.
+/// beside its name ([`rex::RexHub::stoppable`]); likewise Update Rex Server, named with the
+/// versions while this Mac's server can update ([`rex::RexHub::update_status`]), whose first
+/// sighting of a new Rex.app build raises a banner ([`announce_update`]). Main thread: off it
+/// `set_enabled` waits on it.
 #[cfg(target_os = "macos")]
 pub(crate) fn sync_server_menu(app: &tauri::AppHandle) {
     use tauri::Manager;
@@ -234,9 +253,10 @@ pub(crate) fn sync_server_menu(app: &tauri::AppHandle) {
         return;
     };
     // The home surface has no chrome to confirm a loss in or show an error.
-    let homeless = focused_label(app).as_deref() == Some(shell_core::home::HOME_LABEL);
+    let focused = focused_label(app);
+    let homeless = focused.as_deref() == Some(shell_core::home::HOME_LABEL);
     let items = menu.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
-    for (server, item) in items {
+    for (server, item) in items.sleep {
         let why = match homeless {
             true => Some("open a window first"),
             false => hub.stoppable(&server).err(),
@@ -247,6 +267,68 @@ pub(crate) fn sync_server_menu(app: &tauri::AppHandle) {
             Some(why) => format!("{server} — {why}"),
         });
     }
+    let status = hub.update_status(rex::server::LOCAL);
+    if let Some(item) = items.update {
+        let (enabled, text) = match (homeless, &status) {
+            (true, _) => (
+                false,
+                format!("{UPDATE_SERVER_TITLE} — open a window first"),
+            ),
+            (false, Ok((r, b))) => (
+                true,
+                format!("{UPDATE_SERVER_TITLE} ({} → {})", r.version, b.version),
+            ),
+            (false, Err(why)) => (false, format!("{UPDATE_SERVER_TITLE} — {why}")),
+        };
+        let _ = item.set_enabled(enabled);
+        let _ = item.set_text(text);
+    }
+    if let Ok((running, bundled)) = &status {
+        announce_update(app, focused.as_deref(), running, bundled);
+    }
+}
+
+/// Raise one banner per Rex.app server build that can replace the running one: the first sync
+/// to see `bundled` posts it, from window `focused` (else any open window but the home surface);
+/// a click raises that window.
+#[cfg(target_os = "macos")]
+fn announce_update(
+    app: &tauri::AppHandle,
+    focused: Option<&str>,
+    running: &rex::server::ServerBuild,
+    bundled: &rex::server::ServerBuild,
+) {
+    use tauri::Manager;
+    let mut announced = ANNOUNCED_UPDATE.lock().unwrap_or_else(|e| e.into_inner());
+    if announced.as_deref() == Some(bundled.built_at.as_str()) {
+        return;
+    }
+    let home = shell_core::home::HOME_LABEL;
+    let window = match focused.filter(|l| *l != home) {
+        Some(l) => l.to_owned(),
+        None => match app.webview_windows().into_keys().find(|l| l != home) {
+            Some(l) => l,
+            // No window to raise on a click: announce once one opens.
+            None => return,
+        },
+    };
+    *announced = Some(bundled.built_at.clone());
+    log::info!(
+        "Rex {}: server update ready ({} → {})",
+        rex::server::LOCAL,
+        running.version,
+        bundled.version
+    );
+    shell_core::banner::fire(&shell_core::banner::Banner {
+        title: "Rex server update ready",
+        body: &format!(
+            "{} → {}: Tab ▸ Update Rex Server",
+            running.version, bundled.version
+        ),
+        window: &window,
+        tab: "",
+        context: None,
+    });
 }
 
 /// The focused window's label.
@@ -703,6 +785,10 @@ fn build_app_menu(
         server_menu = server_menu.item(&none);
     }
     let server_menu = server_menu.build()?;
+    // Enabled and named by `sync_server_menu`.
+    let update_server_item = MenuItemBuilder::with_id(MENU_UPDATE_SERVER, UPDATE_SERVER_TITLE)
+        .enabled(false)
+        .build(app)?;
     let tab_menu = shell_core::menu::build_tab_menu(
         app,
         &spine,
@@ -727,6 +813,7 @@ fn build_app_menu(
                 &agent_sleep_item,
                 &close_project_item,
                 &server_menu,
+                &update_server_item,
             ],
         ],
     )?;
@@ -778,7 +865,10 @@ fn build_app_menu(
         });
     }
     if let Some(keep) = tauri::Manager::try_state::<ServerMenu>(app) {
-        *keep.0.lock().unwrap_or_else(|e| e.into_inner()) = server_items;
+        *keep.0.lock().unwrap_or_else(|e| e.into_inner()) = ServerItems {
+            sleep: server_items,
+            update: Some(update_server_item),
+        };
     }
     Ok(())
 }
@@ -2553,6 +2643,19 @@ fn server_sleep(
     rex::lifecycle::sleep_server(window.app_handle(), window.label(), &server, &accepted)
 }
 
+/// Update Rex server `server` to Rex.app's newer one, the user having confirmed losing `accepted`
+/// (by name). A loss not among them asks again; Tab ▸ Update Rex Server starts here with none.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn server_update(
+    window: tauri::WebviewWindow,
+    server: String,
+    accepted: Vec<String>,
+) -> Result<(), String> {
+    use tauri::Manager;
+    rex::lifecycle::update_server(window.app_handle(), window.label(), &server, &accepted)
+}
+
 /// Sleep Rex tab `id`'s project (its ⏻), the user having confirmed losing `accepted` (by name).
 /// A loss not among them asks again; ⏻ starts here with none, through `end_session`.
 #[cfg(target_os = "macos")]
@@ -3222,9 +3325,14 @@ fn main() {
                 let m = st.lock();
                 Some(m.windows.get(l)?.origin.as_ref()?.label.clone())
             };
-            // Sleep Server ▸ <server>: the focused window confirms any loss — a pop-out's origin,
-            // raised, since a pop-out's page anchors the confirm on an agent list it may not show.
-            if let Some(server) = id.strip_prefix(MENU_SLEEP_SERVER) {
+            // Sleep Server ▸ <server> and Update Rex Server: the focused window confirms any loss
+            // — a pop-out's origin, raised, since a pop-out's page anchors the confirm on an agent
+            // list it may not show.
+            let server_stop = match id.strip_prefix(MENU_SLEEP_SERVER) {
+                Some(server) => Some((server, false)),
+                None => (id == MENU_UPDATE_SERVER).then_some((rex::server::LOCAL, true)),
+            };
+            if let Some((server, update)) = server_stop {
                 let home = app.state::<ManagerState>().lock().origin_home(&label);
                 let label = match home {
                     Some(manager::ReturnTarget::Open(origin)) => {
@@ -3242,7 +3350,11 @@ fn main() {
                     }
                     None => label,
                 };
-                if let Err(message) = rex::lifecycle::sleep_server(app, &label, server, &[]) {
+                let started = match update {
+                    true => rex::lifecycle::update_server(app, &label, server, &[]),
+                    false => rex::lifecycle::sleep_server(app, &label, server, &[]),
+                };
+                if let Err(message) = started {
                     let _ = app.emit_to(
                         label.as_str(),
                         "warden:error",
@@ -3316,6 +3428,7 @@ fn main() {
             agent_fold_family,
             agent_clear_closed,
             server_sleep,
+            server_update,
             project_sleep
         ])
         .setup(|app| {

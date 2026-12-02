@@ -108,7 +108,6 @@ pub struct ServerBuild {
 }
 
 /// The build `rex version` prints: its `rex <version>` and `built: <time>` lines.
-#[allow(dead_code)] // consumed by the Update Rex Server menu item
 pub fn parse_cli_version(out: &str) -> Option<ServerBuild> {
     let mut version = None;
     let mut built_at = None;
@@ -140,7 +139,6 @@ pub fn newer(running: &ServerBuild, bundled: &ServerBuild) -> bool {
 }
 
 /// The last `rex version` answer, keyed by the CLI's mtime.
-#[allow(dead_code)] // consumed by the Update Rex Server menu item
 static BUNDLED: Mutex<Option<(SystemTime, ServerBuild)>> = Mutex::new(None);
 
 /// The build of the `rex` CLI inside Rex.app. Repeat calls cost one `stat` until the CLI file
