@@ -3,7 +3,7 @@
 
 use std::io::Read;
 use std::path::PathBuf;
-use std::process::{Command, Stdio};
+use std::process::{Command, ExitStatus, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -89,14 +89,14 @@ pub fn autostart_local_within(limit: Duration) -> Result<(), RexError> {
     if !cli.is_file() {
         return Err(not_installed());
     }
-    let child = Command::new(&cli)
+    let mut child = Command::new(&cli)
         .args(["server", "start"])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| RexError::Protocol(format!("couldn't run {}: {e}", cli.display())))?;
-    wait_bounded(child, limit.min(AUTOSTART_DEADLINE));
+    wait_bounded(&mut child, limit.min(AUTOSTART_DEADLINE));
     Ok(())
 }
 
@@ -166,17 +166,10 @@ pub fn bundled_build() -> Result<ServerBuild, RexError> {
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| RexError::Protocol(format!("couldn't run {}: {e}", cli.display())))?;
-    let until = Instant::now() + AUTOSTART_DEADLINE;
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if Instant::now() < until => std::thread::sleep(Duration::from_millis(25)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(RexError::Protocol("rex version didn't finish".into()));
-            }
-        }
+    if !wait_bounded(&mut child, AUTOSTART_DEADLINE).is_some_and(|st| st.success()) {
+        return Err(RexError::Protocol(
+            "rex version failed or didn't finish".into(),
+        ));
     }
     let mut out = String::new();
     if let Some(mut stdout) = child.stdout.take() {
@@ -223,18 +216,20 @@ fn not_installed() -> RexError {
     }
 }
 
-/// Wait for `child` until `deadline` passes, then kill it. The server it starts is its own
-/// process, so killing a slow CLI leaves a starting server running.
-fn wait_bounded(mut child: std::process::Child, deadline: Duration) {
+/// Wait for `child` until `deadline` passes, then kill it. Returns its exit status, or `None`
+/// when it was killed. The server it starts is its own process, so killing a slow CLI leaves a
+/// starting server running.
+fn wait_bounded(child: &mut std::process::Child, deadline: Duration) -> Option<ExitStatus> {
     let until = Instant::now() + deadline;
     while Instant::now() < until {
-        if let Ok(Some(_)) = child.try_wait() {
-            return;
+        if let Ok(Some(status)) = child.try_wait() {
+            return Some(status);
         }
         std::thread::sleep(Duration::from_millis(25));
     }
     let _ = child.kill();
     let _ = child.wait();
+    None
 }
 
 #[cfg(test)]
