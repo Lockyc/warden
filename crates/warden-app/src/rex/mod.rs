@@ -118,6 +118,9 @@ pub enum HubEvent {
     Restarted {
         server: String,
     },
+    /// Rex.app's server build has been read ([`server::bundled_build`]), so whether the local
+    /// server can update ([`RexHub::update_status`]) may have changed.
+    BundledRead,
 }
 
 /// Starts the local server, waiting at most the given time.
@@ -145,6 +148,8 @@ struct Inner {
     pane_free: Condvar,
     /// Stands in for [`server::bundled_build`] in tests; `None` in production.
     bundled_override: Mutex<Option<server::ServerBuild>>,
+    /// Servers an Update Rex Server is under way on ([`RexHub::begin_update`]).
+    updating: Mutex<HashSet<String>>,
 }
 
 /// A pane key held by one call; released on drop.
@@ -399,6 +404,7 @@ impl RexHub {
                 panes_busy: Mutex::default(),
                 pane_free: Condvar::new(),
                 bundled_override: Mutex::new(None),
+                updating: Mutex::default(),
             }),
         }
     }
@@ -1421,14 +1427,19 @@ impl Inner {
     /// a start against a server still shutting down does nothing — connect as a tab open does,
     /// starting the local server, each step within [`OPEN_BUDGET`]. A connection to it is
     /// followed again whatever the outcome: `stopping` is cleared first.
-    fn start_again(self: &Arc<Self>, server: &str, endpoint: &Endpoint) -> Result<(), RexError> {
+    fn start_again(
+        self: &Arc<Self>,
+        server: &str,
+        endpoint: &Endpoint,
+    ) -> Result<(), lifecycle::StopFailed> {
         let gone = gone_by(endpoint, Instant::now() + OPEN_BUDGET);
         self.lock().stopping.remove(server);
         if !gone {
-            return Err(RexError::Timeout);
+            return Err(lifecycle::StopFailed::StillStopping);
         }
         self.conn_until(server, Instant::now() + OPEN_BUDGET)
             .map(|_| ())
+            .map_err(lifecycle::StopFailed::NotStarted)
     }
 
     /// Reopen `server`'s connection after a drop, resuming its client when `token` is still

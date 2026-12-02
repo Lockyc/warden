@@ -241,8 +241,9 @@ fn rex_servers(app: &tauri::AppHandle) -> Vec<String> {
 /// Enable each Sleep Server item while its server can sleep, else disable it with the reason
 /// beside its name ([`rex::RexHub::stoppable`]); likewise Update Rex Server, named with the
 /// versions while this Mac's server can update ([`rex::RexHub::update_status`]), whose first
-/// sighting of a new Rex.app build raises a banner ([`announce_update`]). Main thread: off it
-/// `set_enabled` waits on it.
+/// sighting of a new Rex.app build raises a banner ([`announce_update`]). While an update is under
+/// way on a server ([`rex::RexHub::is_updating`]) both are disabled. Main thread: off it
+/// `set_enabled` waits on it; it never runs the Rex CLI.
 #[cfg(target_os = "macos")]
 pub(crate) fn sync_server_menu(app: &tauri::AppHandle) {
     use tauri::Manager;
@@ -259,6 +260,7 @@ pub(crate) fn sync_server_menu(app: &tauri::AppHandle) {
     for (server, item) in items.sleep {
         let why = match homeless {
             true => Some("open a window first"),
+            false if hub.is_updating(&server) => Some(rex::lifecycle::UPDATING),
             false => hub.stoppable(&server).err(),
         };
         let _ = item.set_enabled(why.is_none());
@@ -267,12 +269,17 @@ pub(crate) fn sync_server_menu(app: &tauri::AppHandle) {
             Some(why) => format!("{server} — {why}"),
         });
     }
+    let updating = hub.is_updating(rex::server::LOCAL);
     let status = hub.update_status(rex::server::LOCAL);
     if let Some(item) = items.update {
         let (enabled, text) = match (homeless, &status) {
             (true, _) => (
                 false,
                 format!("{UPDATE_SERVER_TITLE} — open a window first"),
+            ),
+            (false, _) if updating => (
+                false,
+                format!("{UPDATE_SERVER_TITLE} — {}…", rex::lifecycle::UPDATING),
             ),
             (false, Ok((r, b))) => (
                 true,

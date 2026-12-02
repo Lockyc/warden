@@ -4,6 +4,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, ExitStatus, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
 
@@ -149,9 +150,17 @@ fn cached(
     entry.filter(|(at, _)| *at == mtime).map(|(_, r)| r.clone())
 }
 
-/// The build of the `rex` CLI inside Rex.app. Repeat calls, failed ones included, cost one `stat`
-/// until the CLI file changes. Bounded by [`AUTOSTART_DEADLINE`].
-pub fn bundled_build() -> Result<ServerBuild, RexError> {
+/// Whether a worker is running `rex version` now ([`bundled_build`]), so one runs at a time.
+static READING: AtomicBool = AtomicBool::new(false);
+
+/// The build of the `rex` CLI inside Rex.app as last read: `Ok(None)` while it is being read. It
+/// never runs on the calling thread, so the main thread may ask: with no answer for the CLI as it
+/// is now (its mtime), a worker runs it — at most one at a time, bounded by
+/// [`AUTOSTART_DEADLINE`] — stores the answer and calls `read`. A run that times out stores
+/// nothing and calls nothing, so the next call runs it again.
+pub fn bundled_build(
+    read: impl FnOnce() + Send + 'static,
+) -> Result<Option<ServerBuild>, RexError> {
     let cli = rex_app()?.join(REX_CLI);
     let mtime = std::fs::metadata(&cli)
         .and_then(|m| m.modified())
@@ -160,36 +169,82 @@ pub fn bundled_build() -> Result<ServerBuild, RexError> {
         BUNDLED.lock().unwrap_or_else(|e| e.into_inner()).as_ref(),
         mtime,
     );
-    let answer = match held {
-        Some(answer) => answer,
-        // Unlocked while the CLI runs, so a caller on the main thread never waits on a worker's
-        // run; two callers at once may both run it.
-        None => {
-            let answer = run_cli_version(&cli);
-            *BUNDLED.lock().unwrap_or_else(|e| e.into_inner()) = Some((mtime, answer.clone()));
-            answer
+    if let Some(answer) = held {
+        return answer.map(Some).map_err(RexError::Protocol);
+    }
+    if READING.swap(true, Ordering::SeqCst) {
+        return Ok(None);
+    }
+    let spawned = std::thread::Builder::new()
+        .name("warden-rex-version".into())
+        .spawn(move || {
+            let ran = run_cli_version(&cli);
+            let answer = ran.cached();
+            match &answer {
+                Some(a) => {
+                    *BUNDLED.lock().unwrap_or_else(|e| e.into_inner()) = Some((mtime, a.clone()))
+                }
+                None => log::warn!("Rex.app's rex version didn't finish in time"),
+            }
+            READING.store(false, Ordering::SeqCst);
+            if answer.is_some() {
+                read();
+            }
+        });
+    if let Err(e) = spawned {
+        READING.store(false, Ordering::SeqCst);
+        return Err(RexError::Protocol(format!("couldn't run rex version: {e}")));
+    }
+    Ok(None)
+}
+
+/// How one run of `rex version` ended.
+#[derive(Debug)]
+enum Ran {
+    Build(ServerBuild),
+    /// It couldn't run, exited non-zero or printed something unreadable.
+    Failed(String),
+    /// It didn't finish within [`AUTOSTART_DEADLINE`].
+    TimedOut,
+}
+
+impl Ran {
+    /// The answer [`BUNDLED`] keeps for this run: none for a timeout, which says nothing about
+    /// the CLI.
+    fn cached(self) -> Option<Result<ServerBuild, String>> {
+        match self {
+            Ran::Build(b) => Some(Ok(b)),
+            Ran::Failed(why) => Some(Err(why)),
+            Ran::TimedOut => None,
         }
-    };
-    answer.map_err(RexError::Protocol)
+    }
 }
 
 /// Run `cli version` and read the build it prints.
-fn run_cli_version(cli: &std::path::Path) -> Result<ServerBuild, String> {
-    let mut child = Command::new(cli)
+fn run_cli_version(cli: &std::path::Path) -> Ran {
+    let mut child = match Command::new(cli)
         .arg("version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| format!("couldn't run {}: {e}", cli.display()))?;
-    if !wait_bounded(&mut child, AUTOSTART_DEADLINE).is_some_and(|st| st.success()) {
-        return Err("rex version failed or didn't finish".into());
+    {
+        Ok(child) => child,
+        Err(e) => return Ran::Failed(format!("couldn't run {}: {e}", cli.display())),
+    };
+    match wait_bounded(&mut child, AUTOSTART_DEADLINE) {
+        None => return Ran::TimedOut,
+        Some(st) if !st.success() => return Ran::Failed(format!("rex version {st}")),
+        Some(_) => {}
     }
     let mut out = String::new();
     if let Some(mut stdout) = child.stdout.take() {
         let _ = stdout.read_to_string(&mut out);
     }
-    parse_cli_version(&out).ok_or_else(|| "couldn't read the output of rex version".into())
+    match parse_cli_version(&out) {
+        Some(b) => Ran::Build(b),
+        None => Ran::Failed("couldn't read the output of rex version".into()),
+    }
 }
 
 /// Where Launch Services has Rex.app. Asked through `NSWorkspace`, not `mdfind`: Spotlight's
@@ -275,6 +330,20 @@ mod tests {
             built_at: "b".into(),
         };
         assert_eq!(cached(Some(&(t0, Ok(build.clone()))), t0), Some(Ok(build)));
+    }
+
+    #[test]
+    fn a_timeout_is_never_cached() {
+        let build = ServerBuild {
+            version: "v".into(),
+            built_at: "b".into(),
+        };
+        assert!(Ran::TimedOut.cached().is_none(), "a timeout runs again");
+        assert_eq!(
+            Ran::Failed("rex version exited with 1".into()).cached(),
+            Some(Err("rex version exited with 1".into()))
+        );
+        assert_eq!(Ran::Build(build.clone()).cached(), Some(Ok(build)));
     }
 
     #[test]
