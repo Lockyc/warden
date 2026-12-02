@@ -60,6 +60,7 @@ Each in full, with every key and shortcut: [docs/features.md](docs/features.md).
   becomes a tab, with no per-project config.
 - **Rex sessions.** With `server = "local"`, a tab's terminals live on a Rex server, so closing
   the window or quitting warden only detaches; reopening shows the same live screen.
+- **Update Rex Server.** Tab ▸ Update Rex Server appears when Rex.app carries a newer server than the one running: it sleeps your agents, restarts the server on Rex.app's build and wakes them.
 - **Agent tabs.** A Rex tab lists its coding agents beside the main pane, with a summary of what
   the selected one is about, has covered so far, was asked, needs from you and last did. Agents sleep and wake with their
   conversation (asleep ones gather in an Asleep group at the top until they wake, and ones whose prompt cache has gone cold in a Cold Cache group below it), fork into a separate branch, and badge the tab when they need you.

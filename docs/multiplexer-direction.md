@@ -995,6 +995,17 @@ than re-deriving the state from the web.
   - Nothing new on OSC 7501 or 7577 from tmux (3.8, latest tag; master is mouse and layout fixes),
     Claude Code (2.1.334) or Codex (`0.174.0-alpha.17`). On HN, Condr (12-01), a tmux-like agent
     orchestrator with a native GUI, mentions OSC 7501.
+- **2026-12-03**: Rex's own auto-restarts end every program under warden, observed on this Mac.
+  - **The Mac app auto-installs updates by default** (since `mac/0.1.0-preview.25`) and relaunches
+    into one once none of its windows is visible, which is always so for a warden-only user.
+  - **`rex.server.automatic-restart-enabled`** ("Automatically restarting idle Rex Server"; on by
+    default here) restarted the local server at 08:43:01 after an app update, moving it from
+    `preview.25` to `preview.27`. Every program ended. The server log shows `clean_shutdown=true`,
+    with sessions restored as bare shells (`dropped=[initial_input]`). A clean stop at 08:41:15 the
+    same morning has no recorded requester: not sleep, warden or the user. The Discord report
+    "overnight update kills all rex sessions" (macOS, active) matches.
+  - **Bearing on warden:** Tab ▸ Update Rex Server owns server updates, and both auto-restarts are
+    off on this machine ([`rex.md`](rex.md)).
 
 ## What this changes here
 
