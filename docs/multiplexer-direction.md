@@ -966,6 +966,35 @@ than re-deriving the state from the web.
     `preview.23`, active). "Restore per-pane shell history along with the layout" (active).
   - Nothing new on OSC 7501 from tmux (3.8, latest tag), Claude Code (2.1.332) or Codex
     (`0.174.0-alpha.9`).
+- **2026-12-02**: Rex's resume keeps `CLAUDE_CONFIG_DIR`, which moves the unlock on reading
+  `program_resume_records`. There's no devlog, YouTube upload, docs change (36 pages, attach and
+  protocol searches unchanged), new GitHub repo or press.
+  - **Server & CLI `preview.27`** (12-01). A resume trust rule can now keep environment variables
+    (`resume.trust.<name>.env.<VAR> = "keep"`). The built-in rules keep `CLAUDE_CONFIG_DIR`,
+    `CODEX_HOME`, `PI_CODING_AGENT_DIR`, `GEMINI_CLI_HOME`, `OPENCODE_DB` and `CRUSH_DATA_DIR`, and
+    `rex config check --json` lists them as `kept_env`. `rex skill setup` handles a second
+    `CLAUDE_CONFIG_DIR` without touching another agent's hook. Resumed programs are real jobs of the
+    user's shell again (zsh, bash, fish ≥ 3.2, nushell ≥ 0.115). New device-pairing methods
+    (`server.pairing.*`) arrive at **API revision 30**. `rex-client` says hello at 14, and the
+    10-24 compatibility layer covers the gap. The Mac app (`preview.38`, 11-30) still embeds server
+    `preview.25`, and the macOS report "Program Resume: keep CLAUDE_CONFIG_DIR…" is still active, so
+    the Rex server on this machine doesn't have it yet.
+  - **Server & CLI `preview.26`** (11-30). `detect = true` trust rules resume programs that don't
+    report, with a `run` key for when the process differs from the typed command. Resumed programs
+    start after the shell's prompt hooks, so direnv applies. Wrapper login shells and Ctrl-Z now work
+    with resume. Also `rex forward ssh-agent` (every terminal gets its own `SSH_AUTH_SOCK`), `rex
+    open` and `--env NAME=VALUE` on `run`, `split`, `new` and the `* new` commands. An
+    `idempotency_key` on `session.create`, `new_window`, `new_split`, `new_layer` and `new_block`
+    makes retries safe. warden doesn't retry those calls, so this is additive.
+  - **Discord feedback** (community MCP, since 11-30): "Lack of client connection auth enables agent
+    sandbox escape" (Linux, active): any local process that reaches the server socket can drive
+    every session. "Agent/harness session restore" is marked completed.
+  - **Ghostty:** main is 40 commits past warden's `1d15433`, and none of the watched files changed
+    (`ghostty.h`, `embedded.zig`, `snapshot/`, `vt/`, the app mailbox). No tag after `vt-1.0.2`, no
+    app release after v1.4.0.
+  - Nothing new on OSC 7501 or 7577 from tmux (3.8, latest tag; master is mouse and layout fixes),
+    Claude Code (2.1.334) or Codex (`0.174.0-alpha.17`). On HN, Condr (12-01), a tmux-like agent
+    orchestrator with a native GUI, mentions OSC 7501.
 
 ## What this changes here
 
@@ -1028,6 +1057,7 @@ included. warden speaks the control protocol itself; the `rex` CLI isn't on its 
 one block. Rex restores sessions across its own restart and resumes programs that report through
 OSC 7577 (ledger, 2026-11-28), but warden keeps its own resume record (its hook's report plus
 `agents::RESUME_SHAPES`), so an agent's conversation survives through warden's agent tab list
-(sleep/wake, conversation resume). Reading Rex's `program_resume_records` instead waits on Rex
-resuming a Claude Code that runs from a per-profile home ([`FOLLOWUPS.md`](FOLLOWUPS.md)).
+(sleep/wake, conversation resume). Reading Rex's `program_resume_records` instead waits on the
+Mac app embedding a server that keeps `CLAUDE_CONFIG_DIR` (ledger, 2026-12-02;
+[`FOLLOWUPS.md`](FOLLOWUPS.md)).
 
