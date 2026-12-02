@@ -694,6 +694,47 @@ impl RexHub {
         plan: &SleepPlan,
         title: &dyn Fn(&str) -> Option<String>,
     ) -> Result<Slept, RexError> {
+        self.stop_server(store, server, plan, title, "sleeping")
+    }
+
+    /// Update `server` to Rex.app's server: sleep it as [`RexHub::sleep_server`] does, then —
+    /// once the old server is gone — start the local server as a tab open does, which runs
+    /// Rex.app's bundled CLI, and connect to it. `Done` once connected. A start or connect that
+    /// fails leaves the records asleep and the server stopped, followed again once a tab opens it.
+    #[allow(dead_code)] // consumed by the Update Rex Server menu item
+    pub fn update_server(
+        &self,
+        store: &Mutex<AgentStore>,
+        server: &str,
+        plan: &SleepPlan,
+        title: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Slept, RexError> {
+        let (_, endpoint) = self.inner.current(server).ok_or(RexError::Unreachable)?;
+        match self.stop_server(store, server, plan, title, "updating")? {
+            Slept::Done => {}
+            unconfirmed => return Ok(unconfirmed),
+        }
+        match self.inner.start_again(server, &endpoint) {
+            Ok(()) => {
+                log::info!("Rex {server}: server updated");
+                Ok(Slept::Done)
+            }
+            Err(e) => {
+                log::warn!("Rex {server}: server stopped but didn't start again: {e}");
+                Err(e)
+            }
+        }
+    }
+
+    /// [`RexHub::sleep_server`], logging the stop as `doing` the server.
+    fn stop_server(
+        &self,
+        store: &Mutex<AgentStore>,
+        server: &str,
+        plan: &SleepPlan,
+        title: &dyn Fn(&str) -> Option<String>,
+        doing: &str,
+    ) -> Result<Slept, RexError> {
         self.sleep_records(store, server, &plan.sleep)?;
         let now = self.plan_server_sleep(store, server, title)?;
         if let Some(now) = unconfirmed_since(plan, now) {
@@ -702,7 +743,7 @@ impl RexHub {
         let (client, _) = self.inner.current(server).ok_or(RexError::Unreachable)?;
         self.inner.lock().stopping.insert(server.to_owned());
         log::info!(
-            "Rex {server}: sleeping server ({} agent(s))",
+            "Rex {server}: {doing} server ({} agent(s))",
             plan.sleep.len()
         );
         match client.call("server.stop", serde_json::json!({})) {
@@ -3507,6 +3548,154 @@ mod tests {
         assert!(hub.sleep_server(&s, "local", &plan, &title).is_err());
         assert_eq!(state_of(&s, "a").unwrap().state, RecordState::Asleep);
         assert_eq!(hub.live_sessions("local").len(), 1);
+        assert_eq!(hub.stoppable("local"), Ok(()));
+    }
+
+    // The local socket, as a link to a fake server's: a stopped fake removes its socket, so the
+    // link dangles until `restarting_autostart` points it at a new fake, as Rex.app's start does.
+    thread_local! {
+        static UPDATE_LINK: std::cell::RefCell<Option<std::path::PathBuf>> =
+            const { std::cell::RefCell::new(None) };
+        static UPDATE_STARTED: std::cell::RefCell<Vec<rex_client::fake::FakeServer>> =
+            const { std::cell::RefCell::new(Vec::new()) };
+        static UPDATE_STARTS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    fn restarting_autostart(_: Duration) -> Result<(), rex_client::RexError> {
+        UPDATE_STARTS.set(UPDATE_STARTS.get() + 1);
+        let f = fake(Some("session:old"), vec![]);
+        UPDATE_LINK.with_borrow(|link| {
+            let link = link.as_ref().expect("an update link");
+            let _ = std::fs::remove_file(link);
+            std::os::unix::fs::symlink(f.socket_path(), link).expect("link the new server");
+        });
+        UPDATE_STARTED.with_borrow_mut(|started| started.push(f));
+        Ok(())
+    }
+
+    fn failing_autostart(_: Duration) -> Result<(), rex_client::RexError> {
+        UPDATE_STARTS.set(UPDATE_STARTS.get() + 1);
+        Err(rex_client::RexError::Protocol("Rex.app is missing".into()))
+    }
+
+    fn update_starts() -> usize {
+        UPDATE_STARTS.get()
+    }
+
+    /// [`server_with`]'s one-agent server behind a linked socket, on a hub running `autostart`;
+    /// tab `t` attached when `follow`, so the hub follows its windows, else only connected.
+    fn updatable(
+        autostart: fn(Duration) -> Result<(), rex_client::RexError>,
+        follow: bool,
+    ) -> (
+        rex_client::fake::FakeServer,
+        tempfile::TempDir,
+        crate::rex::RexHub,
+        std::sync::Mutex<crate::rex::agents::AgentStore>,
+    ) {
+        UPDATE_STARTED.with_borrow_mut(Vec::clear);
+        UPDATE_STARTS.set(0);
+        let f = fake(Some("session:old"), vec![("window:1", "block:1", "a")]);
+        let dir = tempfile::tempdir().unwrap();
+        let link = dir.path().join("server.sock");
+        std::os::unix::fs::symlink(f.socket_path(), &link).unwrap();
+        UPDATE_LINK.with_borrow_mut(|l| *l = Some(link.clone()));
+        let path = dir.path().join("rex-sessions.json");
+        map(&path, "session:old");
+        let info = rex_client::ClientInfo {
+            kind: "app",
+            name: "warden-test".into(),
+            version: "0.0.0".into(),
+        };
+        let hub = crate::rex::RexHub::for_test_autostart(
+            path,
+            info,
+            rex_client::Endpoint::Unix(link),
+            autostart,
+        );
+        let s = store(vec![record(
+            "a",
+            RecordState::Live,
+            Some("window:1"),
+            Some("claude --resume aaa"),
+        )]);
+        if follow {
+            hub.agent_op(&s, &open(None), &AgentOp::Refresh, 7)
+                .expect("attach");
+        } else {
+            hub.connect("local").expect("connect");
+        }
+        (f, dir, hub, s)
+    }
+
+    #[test]
+    fn update_server_stops_then_reconnects() {
+        let (f, _dir, hub, s) = updatable(restarting_autostart, true);
+        let plan = hub.plan_server_sleep(&s, "local", &title).expect("plan");
+        assert_eq!(
+            hub.update_server(&s, "local", &plan, &title)
+                .expect("update server"),
+            super::Slept::Done
+        );
+        let methods: Vec<String> = f
+            .requests()
+            .into_iter()
+            .map(|r| r.method)
+            .filter(|m| m == "session.close_window" || m == "server.stop")
+            .collect();
+        assert_eq!(methods, ["session.close_window", "server.stop"]);
+        assert!(f.stopped());
+        assert_eq!(update_starts(), 1, "Rex.app's server started once");
+        assert_eq!(hub.stoppable("local"), Ok(()), "connected to the new one");
+        assert_eq!(state_of(&s, "a").unwrap().state, RecordState::Asleep);
+    }
+
+    #[test]
+    fn update_server_start_failure_leaves_agents_asleep() {
+        let (f, _dir, hub, s) = updatable(failing_autostart, true);
+        let plan = hub.plan_server_sleep(&s, "local", &title).expect("plan");
+        assert!(hub.update_server(&s, "local", &plan, &title).is_err());
+        assert!(f.stopped());
+        assert_eq!(update_starts(), 1);
+        assert_eq!(state_of(&s, "a").unwrap().state, RecordState::Asleep);
+        assert_eq!(hub.stoppable("local"), Err(super::NOT_RUNNING));
+        assert!(
+            !hub.inner.lock().stopping.contains("local"),
+            "a later connection is followed again"
+        );
+    }
+
+    #[test]
+    fn update_server_unconfirmed_stops_nothing() {
+        use super::{LossItem, LossKind, Slept};
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (f, _dir, hub, s) = updatable(restarting_autostart, false);
+        let reads = AtomicUsize::new(0);
+        f.on("session.view", move |_, _| {
+            let windows: &[(&str, &str, &str)] = match reads.fetch_add(1, Ordering::SeqCst) {
+                0 => &[("window:1", "block:1", "a")],
+                _ => &[("window:9", "block:9", "stray")],
+            };
+            let read = crate::rex::agent_open::tests::view("session:old", windows);
+            Reply::ok(read["view"].clone())
+        });
+        let plan = hub.plan_server_sleep(&s, "local", &title).expect("plan");
+        assert!(plan.lose.is_empty(), "nothing to confirm at first");
+        let got = hub
+            .update_server(&s, "local", &plan, &title)
+            .expect("update server");
+        assert_eq!(
+            got,
+            Slept::Unconfirmed(super::SleepPlan {
+                sleep: vec![],
+                lose: vec![LossItem {
+                    kind: LossKind::Agent,
+                    name: "Proj · stray".into(),
+                }],
+            })
+        );
+        assert!(f.requests_for("server.stop").is_empty(), "nothing stops");
+        assert_eq!(update_starts(), 0, "nothing starts");
         assert_eq!(hub.stoppable("local"), Ok(()));
     }
 

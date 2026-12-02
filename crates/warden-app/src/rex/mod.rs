@@ -66,6 +66,8 @@ const OPEN_BUDGET: Duration = Duration::from_millis(2700);
 pub const SESSION_LABEL_MAX: usize = 128;
 /// Less budget than this left, and autostart isn't worth starting.
 const AUTOSTART_MIN: Duration = Duration::from_millis(250);
+/// How often a stopped server's socket is tried until nothing answers on it.
+const GONE_POLL: Duration = Duration::from_millis(25);
 
 /// Where a pane's terminal lives: what the relay connects to.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1415,6 +1417,20 @@ impl Inner {
         ]);
     }
 
+    /// Start `server` again after warden stopped it at `endpoint`: once nothing answers there —
+    /// a start against a server still shutting down does nothing — connect as a tab open does,
+    /// starting the local server, each step within [`OPEN_BUDGET`]. A connection to it is
+    /// followed again whatever the outcome: `stopping` is cleared first.
+    fn start_again(self: &Arc<Self>, server: &str, endpoint: &Endpoint) -> Result<(), RexError> {
+        let gone = gone_by(endpoint, Instant::now() + OPEN_BUDGET);
+        self.lock().stopping.remove(server);
+        if !gone {
+            return Err(RexError::Timeout);
+        }
+        self.conn_until(server, Instant::now() + OPEN_BUDGET)
+            .map(|_| ())
+    }
+
     /// Reopen `server`'s connection after a drop, resuming its client when `token` is still
     /// good. `Ok(false)` when a caller connected it first. Holds nothing a caller waits on: the
     /// attempt runs alongside any caller's, and `install` keeps whichever lands first.
@@ -1546,6 +1562,23 @@ fn budgeted<T>(deadline: Instant, r: Result<T, RexError>) -> Result<T, RexError>
 
 /// A failure of a call bounded by `deadline`, as a tab open reports it: a timeout, or any
 /// failure past the deadline, is `Unreachable`.
+/// Whether nothing answers on `endpoint`'s socket by `deadline`, tried every [`GONE_POLL`].
+/// Only a Unix socket is stopped by warden; any other endpoint reads as gone.
+fn gone_by(endpoint: &Endpoint, deadline: Instant) -> bool {
+    let Endpoint::Unix(path) = endpoint else {
+        return true;
+    };
+    loop {
+        if std::os::unix::net::UnixStream::connect(path).is_err() {
+            return true;
+        }
+        if Instant::now() >= deadline {
+            return false;
+        }
+        thread::sleep(GONE_POLL);
+    }
+}
+
 fn budget_error(deadline: Instant, e: RexError) -> RexError {
     match e {
         RexError::Timeout => RexError::Unreachable,
