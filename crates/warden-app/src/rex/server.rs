@@ -138,43 +138,53 @@ pub fn newer(running: &ServerBuild, bundled: &ServerBuild) -> bool {
     bundled.built_at > running.built_at
 }
 
-/// The last `rex version` answer, keyed by the CLI's mtime.
-static BUNDLED: Mutex<Option<(SystemTime, ServerBuild)>> = Mutex::new(None);
+/// The last `rex version` answer, success or failure, keyed by the CLI's mtime.
+static BUNDLED: Mutex<Option<(SystemTime, Result<ServerBuild, String>)>> = Mutex::new(None);
 
-/// The build of the `rex` CLI inside Rex.app. Repeat calls cost one `stat` until the CLI file
-/// changes. Bounded by [`AUTOSTART_DEADLINE`].
+/// The answer `entry` holds for a CLI last modified at `mtime`, or `None` when it must be run.
+fn cached(
+    entry: Option<&(SystemTime, Result<ServerBuild, String>)>,
+    mtime: SystemTime,
+) -> Option<Result<ServerBuild, String>> {
+    entry.filter(|(at, _)| *at == mtime).map(|(_, r)| r.clone())
+}
+
+/// The build of the `rex` CLI inside Rex.app. Repeat calls, failed ones included, cost one `stat`
+/// until the CLI file changes. Bounded by [`AUTOSTART_DEADLINE`].
 pub fn bundled_build() -> Result<ServerBuild, RexError> {
     let cli = rex_app()?.join(REX_CLI);
     let mtime = std::fs::metadata(&cli)
         .and_then(|m| m.modified())
         .map_err(|_| not_installed())?;
-    if let Some((at, build)) = BUNDLED.lock().ok().and_then(|g| g.clone()) {
-        if at == mtime {
-            return Ok(build);
+    let mut g = BUNDLED.lock().unwrap_or_else(|e| e.into_inner());
+    let answer = match cached(g.as_ref(), mtime) {
+        Some(answer) => answer,
+        None => {
+            let answer = run_cli_version(&cli);
+            *g = Some((mtime, answer.clone()));
+            answer
         }
-    }
-    let mut child = Command::new(&cli)
+    };
+    answer.map_err(RexError::Protocol)
+}
+
+/// Run `cli version` and read the build it prints.
+fn run_cli_version(cli: &std::path::Path) -> Result<ServerBuild, String> {
+    let mut child = Command::new(cli)
         .arg("version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .map_err(|e| RexError::Protocol(format!("couldn't run {}: {e}", cli.display())))?;
+        .map_err(|e| format!("couldn't run {}: {e}", cli.display()))?;
     if !wait_bounded(&mut child, AUTOSTART_DEADLINE).is_some_and(|st| st.success()) {
-        return Err(RexError::Protocol(
-            "rex version failed or didn't finish".into(),
-        ));
+        return Err("rex version failed or didn't finish".into());
     }
     let mut out = String::new();
     if let Some(mut stdout) = child.stdout.take() {
         let _ = stdout.read_to_string(&mut out);
     }
-    let build = parse_cli_version(&out)
-        .ok_or_else(|| RexError::Protocol("couldn't read the output of rex version".into()))?;
-    if let Ok(mut g) = BUNDLED.lock() {
-        *g = Some((mtime, build.clone()));
-    }
-    Ok(build)
+    parse_cli_version(&out).ok_or_else(|| "couldn't read the output of rex version".into())
 }
 
 /// Where Launch Services has Rex.app. Asked through `NSWorkspace`, not `mdfind`: Spotlight's
@@ -241,6 +251,25 @@ mod tests {
             })
         );
         assert_eq!(parse_cli_version("garbage"), None);
+    }
+
+    #[test]
+    fn a_cached_answer_holds_until_the_cli_changes() {
+        let t0 = SystemTime::UNIX_EPOCH;
+        let t1 = t0 + std::time::Duration::from_secs(1);
+        let failed = (t0, Err::<ServerBuild, String>("rex version failed".into()));
+        assert_eq!(
+            cached(Some(&failed), t0),
+            Some(Err("rex version failed".into())),
+            "a failure is answered from the cache, never run again"
+        );
+        assert_eq!(cached(Some(&failed), t1), None, "a changed CLI runs again");
+        assert_eq!(cached(None, t0), None);
+        let build = ServerBuild {
+            version: "v".into(),
+            built_at: "b".into(),
+        };
+        assert_eq!(cached(Some(&(t0, Ok(build.clone()))), t0), Some(Ok(build)));
     }
 
     #[test]

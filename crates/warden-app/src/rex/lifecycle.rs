@@ -705,21 +705,27 @@ impl RexHub {
     /// once the old server is gone — start the local server as a tab open does, which runs
     /// Rex.app's bundled CLI, and connect to it. `Done` once connected. A start or connect that
     /// fails leaves the records asleep and the server stopped, followed again once a tab opens it.
+    /// `(from, to)`: the running and Rex.app's builds, for the log.
     pub fn update_server(
         &self,
         store: &Mutex<AgentStore>,
         server: &str,
         plan: &SleepPlan,
         title: &dyn Fn(&str) -> Option<String>,
+        (from, to): &(super::server::ServerBuild, super::server::ServerBuild),
     ) -> Result<Slept, RexError> {
         let (_, endpoint) = self.inner.current(server).ok_or(RexError::Unreachable)?;
-        let doing = match self.update_status(server) {
-            Ok((from, to)) => format!("updating server {} → {}", from.version, to.version),
-            Err(_) => "updating server".to_owned(),
-        };
-        match self.stop_server(store, server, plan, title, &doing)? {
-            Slept::Done => {}
-            unconfirmed => return Ok(unconfirmed),
+        let doing = format!("updating server {} → {}", from.version, to.version);
+        match self.stop_server(store, server, plan, title, &doing) {
+            Ok(Slept::Done) => {}
+            Ok(unconfirmed) => {
+                log::info!("Rex {server}: update waits on a new loss to confirm");
+                return Ok(unconfirmed);
+            }
+            Err(e) => {
+                log::warn!("Rex {server}: server not updated: {e}");
+                return Err(e);
+            }
         }
         match self.inner.start_again(server, &endpoint) {
             Ok(()) => {
@@ -1344,6 +1350,14 @@ impl AfterStop {
     }
 }
 
+/// An update under way: the builds it goes `(from, to)`, the tabs loaded before it, and
+/// `(window, tab)` for each window whose active tab is one of them.
+struct Update {
+    builds: (super::server::ServerBuild, super::server::ServerBuild),
+    reload: Vec<String>,
+    active: Vec<(String, String)>,
+}
+
 /// [`sleep_server`] or [`update_server`], as `after` says.
 fn stop_flow(
     app: &AppHandle,
@@ -1353,9 +1367,9 @@ fn stop_flow(
     after: AfterStop,
 ) -> Result<(), String> {
     let hub = app.try_state::<RexHub>().ok_or("Rex isn't available")?;
-    match after {
-        AfterStop::Stay => hub.stoppable(server).map_err(str::to_owned),
-        AfterStop::Update => hub.update_status(server).map(|_| ()),
+    let builds = match after {
+        AfterStop::Stay => hub.stoppable(server).map(|()| None).map_err(str::to_owned),
+        AfterStop::Update => hub.update_status(server).map(Some),
     }
     .map_err(|why| format!("Rex server {server}: {why}"))?;
     let titles: std::collections::HashMap<String, String> = {
@@ -1390,12 +1404,17 @@ fn stop_flow(
                 confirm(&main, &label, after.confirm(&server), &plan)
             }
             Ok(plan) => {
-                let reload = match after {
-                    AfterStop::Stay => Vec::new(),
-                    AfterStop::Update => loaded_on(&main, &server),
-                };
+                let update = builds.map(|builds| {
+                    let reload = loaded_on(&main, &server);
+                    let active = active_among(&main, &reload);
+                    Update {
+                        builds,
+                        reload,
+                        active,
+                    }
+                });
                 let projects = let_go(&main, |_, s| s == server);
-                stop_server(&main, label, server, plan, titles, projects, after, reload);
+                stop_server(&main, label, server, plan, titles, projects, update);
             }
         });
     })
@@ -1631,11 +1650,25 @@ fn loaded_on(app: &AppHandle, server: &str) -> Vec<String> {
     tabs
 }
 
-/// Sleep `server` as `plan` says on a worker — or, `after` an update, update it — then repaint
+/// `(window, tab)` for each window whose active tab is one of `tabs` (main thread).
+fn active_among(app: &AppHandle, tabs: &[String]) -> Vec<(String, String)> {
+    let st = app.state::<ManagerState>();
+    let m = st.lock();
+    m.windows
+        .iter()
+        .filter_map(|(l, ws)| {
+            let id = ws.registry.active_tab()?;
+            tabs.iter()
+                .any(|t| t == id)
+                .then(|| (l.clone(), id.to_owned()))
+        })
+        .collect()
+}
+
+/// Sleep `server` as `plan` says on a worker — or, with an `update`, update it — then repaint
 /// `projects`' lists, the server's presence and the server menu items (main thread). An update
-/// done loads `reload` again and wakes `plan.sleep` ([`reload_and_wake`]). A failure goes to
+/// done loads its tabs again and wakes `plan.sleep` ([`reload_and_wake`]). A failure goes to
 /// window `label`'s banner; a loss found just before the stop asks `label` to confirm again.
-#[allow(clippy::too_many_arguments)]
 fn stop_server(
     app: &AppHandle,
     label: String,
@@ -1643,9 +1676,12 @@ fn stop_server(
     plan: SleepPlan,
     titles: std::collections::HashMap<String, String>,
     projects: Vec<String>,
-    after: AfterStop,
-    reload: Vec<String>,
+    update: Option<Update>,
 ) {
+    let after = match update {
+        Some(_) => AfterStop::Update,
+        None => AfterStop::Stay,
+    };
     let app = app.clone();
     let started = worker("warden-server-stop", {
         let (app, label) = (app.clone(), label.clone());
@@ -1655,27 +1691,27 @@ fn stop_server(
                 app.try_state::<RexHub>(),
                 app.try_state::<Mutex<AgentStore>>(),
             ) {
-                (Some(hub), Some(store)) => match after {
-                    AfterStop::Stay => hub.sleep_server(&store, &server, &plan, &title),
-                    AfterStop::Update => hub.update_server(&store, &server, &plan, &title),
+                (Some(hub), Some(store)) => match &update {
+                    None => hub.sleep_server(&store, &server, &plan, &title),
+                    Some(u) => hub.update_server(&store, &server, &plan, &title, &u.builds),
                 },
                 _ => Err(RexError::Unreachable),
             };
             let main = app.clone();
             let _ = app.run_on_main_thread(move || {
                 let updated = match result {
-                    Ok(Slept::Done) => after == AfterStop::Update,
+                    Ok(Slept::Done) => update,
                     Ok(Slept::Unconfirmed(now)) => {
                         confirm(&main, &label, after.confirm(&server), &now);
-                        false
+                        None
                     }
                     Err(e) => {
                         fail(&main, &label, &after.failed(&server, e));
-                        false
+                        None
                     }
                 };
-                if updated {
-                    reload_and_wake(&main, &label, &reload, &plan.sleep);
+                if let Some(u) = updated {
+                    reload_and_wake(&main, &label, &u, &plan.sleep);
                 }
                 for p in &projects {
                     emit_agents(&main, p);
@@ -1690,25 +1726,35 @@ fn stop_server(
     }
 }
 
-/// After an update (main thread): each tab of `projects` (those loaded before it) loads again in
-/// every window holding it, as a launch's `load_on_open` does — each window's active tab stays as
-/// it is — then each agent record of `wake` wakes in its tab's window. A wake that can't start
-/// goes to that window's error banner (`label`'s, for a tab no window holds) and the rest still
-/// wake.
-fn reload_and_wake(app: &AppHandle, label: &str, projects: &[String], wake: &[String]) {
+/// After an update (main thread): each tab loaded before it loads again in every window holding
+/// it, as a launch's `load_on_open` does, and each window whose active tab it was shows it again
+/// as active; then each agent record of `wake` wakes in its tab's window, a tab that isn't loaded
+/// included (the wake runs on its Rex session, as an All Agents row's does). The wakes that can't
+/// start go to each window's error banner as one message (`label`'s, for a tab no window holds),
+/// and the rest still wake.
+fn reload_and_wake(app: &AppHandle, label: &str, update: &Update, wake: &[String]) {
     let mut refreshed = Vec::new();
+    let mut shown = Vec::new();
     {
         let st = app.state::<ManagerState>();
         let mut m = st.lock();
         for (l, ws) in m.windows.iter_mut() {
             let mut any = false;
-            for id in projects {
+            for id in &update.reload {
                 if !ws.registry.holds_tab(id) {
                     continue;
                 }
                 if let Err(e) = ws.registry.ensure_spawned_by_id(id) {
                     log::error!("{l}: tab {id:?}: reload after the Rex server update: {e}");
                 }
+                any = true;
+            }
+            let was = update.active.iter().find(|(w, _)| w == l).map(|(_, t)| t);
+            if let Some(id) = was.filter(|id| ws.registry.holds_tab(id)) {
+                if let Err(e) = ws.registry.activate(id) {
+                    log::error!("{l}: tab {id:?}: re-activate after the Rex server update: {e}");
+                }
+                shown.push((l.clone(), id.clone()));
                 any = true;
             }
             if any {
@@ -1727,9 +1773,18 @@ fn reload_and_wake(app: &AppHandle, label: &str, projects: &[String], wake: &[St
             let _ = app.emit_to(l.as_str(), "warden:refresh", dto);
         }
     }
+    // The chrome owns its selection: move each window's highlight back to its active tab.
+    for (l, id) in shown {
+        let _ = app.emit_to(
+            l.as_str(),
+            "warden:focus-tab",
+            serde_json::json!({ "label": l, "id": id }),
+        );
+    }
     let Some(store) = app.try_state::<Mutex<AgentStore>>() else {
         return;
     };
+    let mut refused: Vec<(String, Vec<String>)> = Vec::new();
     for id in wake {
         let Some(tab) = lock(&store).project_of_record(id) else {
             continue;
@@ -1739,14 +1794,25 @@ fn reload_and_wake(app: &AppHandle, label: &str, projects: &[String], wake: &[St
             let m = st.lock();
             m.project_owner(&tab).cloned()
         };
-        let at = owner.as_deref().unwrap_or(label);
-        if let Err(e) = run(app, at, &tab, AgentOp::Wake(id.clone())) {
-            fail(
-                app,
-                at,
-                &format!("couldn't wake an agent after the update: {e}"),
-            );
+        let at = owner.unwrap_or_else(|| label.to_owned());
+        if let Err(e) = run(app, &at, &tab, AgentOp::Wake(id.clone())) {
+            log::warn!("{at}: tab {tab:?}: agent {id}: no wake after the update: {e}");
+            match refused.iter_mut().find(|(w, _)| *w == at) {
+                Some((_, why)) => why.push(e),
+                None => refused.push((at, vec![e])),
+            }
         }
+    }
+    for (at, why) in refused {
+        let message = match why.as_slice() {
+            [one] => format!("couldn't wake an agent after the update: {one}"),
+            [first, ..] => format!(
+                "couldn't wake {} agents after the update: {first}",
+                why.len()
+            ),
+            [] => continue,
+        };
+        banner(app, &at, &message);
     }
 }
 
@@ -3769,6 +3835,21 @@ mod tests {
         UPDATE_STARTS.get()
     }
 
+    /// The `(running, bundled)` builds an update goes between.
+    fn builds() -> (
+        crate::rex::server::ServerBuild,
+        crate::rex::server::ServerBuild,
+    ) {
+        let b = |v: &str, t: &str| crate::rex::server::ServerBuild {
+            version: v.into(),
+            built_at: t.into(),
+        };
+        (
+            b("old", "2026-01-01T00:00:00Z"),
+            b("new", "2026-02-01T00:00:00Z"),
+        )
+    }
+
     /// [`server_with`]'s one-agent server behind a linked socket, on a hub running `autostart`;
     /// tab `t` attached when `follow`, so the hub follows its windows, else only connected.
     fn updatable(
@@ -3820,7 +3901,7 @@ mod tests {
         let (f, _dir, hub, s) = updatable(restarting_autostart, true);
         let plan = hub.plan_server_sleep(&s, "local", &title).expect("plan");
         assert_eq!(
-            hub.update_server(&s, "local", &plan, &title)
+            hub.update_server(&s, "local", &plan, &title, &builds())
                 .expect("update server"),
             super::Slept::Done
         );
@@ -3841,7 +3922,9 @@ mod tests {
     fn update_server_start_failure_leaves_agents_asleep() {
         let (f, _dir, hub, s) = updatable(failing_autostart, true);
         let plan = hub.plan_server_sleep(&s, "local", &title).expect("plan");
-        assert!(hub.update_server(&s, "local", &plan, &title).is_err());
+        assert!(hub
+            .update_server(&s, "local", &plan, &title, &builds())
+            .is_err());
         assert!(f.stopped());
         assert_eq!(update_starts(), 1);
         assert_eq!(state_of(&s, "a").unwrap().state, RecordState::Asleep);
@@ -3859,7 +3942,7 @@ mod tests {
         f.on("server.stop", |_, _| Reply::ok(json!({})));
         let plan = hub.plan_server_sleep(&s, "local", &title).expect("plan");
         assert_eq!(
-            hub.update_server(&s, "local", &plan, &title),
+            hub.update_server(&s, "local", &plan, &title, &builds()),
             Err(rex_client::RexError::Timeout)
         );
         assert!(!hub.inner.lock().stopping.contains("local"));
@@ -3884,7 +3967,7 @@ mod tests {
         let plan = hub.plan_server_sleep(&s, "local", &title).expect("plan");
         assert!(plan.lose.is_empty(), "nothing to confirm at first");
         let got = hub
-            .update_server(&s, "local", &plan, &title)
+            .update_server(&s, "local", &plan, &title, &builds())
             .expect("update server");
         assert_eq!(
             got,

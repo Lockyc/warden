@@ -288,6 +288,12 @@ pub(crate) fn sync_server_menu(app: &tauri::AppHandle) {
     }
 }
 
+/// Whether a Rex.app server build made at `built_at` gets a banner, `last` being the build last
+/// announced.
+fn should_announce(last: Option<&str>, built_at: &str) -> bool {
+    last != Some(built_at)
+}
+
 /// Raise one banner per Rex.app server build that can replace the running one: the first sync
 /// to see `bundled` posts it, from window `focused` (else any open window but the home surface);
 /// a click raises that window.
@@ -300,7 +306,7 @@ fn announce_update(
 ) {
     use tauri::Manager;
     let mut announced = ANNOUNCED_UPDATE.lock().unwrap_or_else(|e| e.into_inner());
-    if announced.as_deref() == Some(bundled.built_at.as_str()) {
+    if !should_announce(announced.as_deref(), &bundled.built_at) {
         return;
     }
     let home = shell_core::home::HOME_LABEL;
@@ -3758,6 +3764,19 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn each_rex_app_build_is_announced_once() {
+        assert!(should_announce(None, "2026-12-01T00:00:00Z"));
+        assert!(!should_announce(
+            Some("2026-12-01T00:00:00Z"),
+            "2026-12-01T00:00:00Z"
+        ));
+        assert!(should_announce(
+            Some("2026-12-01T00:00:00Z"),
+            "2026-12-09T00:00:00Z"
+        ));
+    }
 
     #[test]
     fn end_session_items_disable_with_their_reason_in_a_popout() {
