@@ -141,7 +141,7 @@ site omits it.
   `OPEN_BUDGET`): a sent request is carried out however late Rex answers. A column takes one new
   tab / split / tab close at a time (`Registry::begin_column_change`); Split and New Scratch Tab
   show the reason meanwhile.
-- **Footgun: Rex.app restarts the server under warden.** Its auto-install (`SUAutomaticallyUpdate`) and its idle-server auto-restart (`rex.server.automatic-restart-enabled`) each restart the local server and end every program; warden doesn't write Rex's prefs. Switch both off in Rex's settings (Settings › General › App Version, the Update Channel's info button), and update with Tab ▸ Update Rex Server.
+- **Footgun: Rex.app restarts the server under warden.** Its auto-install (`SUAutomaticallyUpdate`) and its idle-server auto-restart (`rex.server.automatic-restart-enabled`) each restart the local server and end every program; warden doesn't write Rex's prefs. Switch the first off at Settings › General › App Version, the Update Channel's info button, and the second with `defaults write com.superlogical.rex rex.server.automatic-restart-enabled -bool false` while Rex.app is quit; then update with Tab ▸ Update Rex Server.
 
 ## Lifecycle
 
