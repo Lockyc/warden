@@ -156,12 +156,17 @@ pub fn bundled_build() -> Result<ServerBuild, RexError> {
     let mtime = std::fs::metadata(&cli)
         .and_then(|m| m.modified())
         .map_err(|_| not_installed())?;
-    let mut g = BUNDLED.lock().unwrap_or_else(|e| e.into_inner());
-    let answer = match cached(g.as_ref(), mtime) {
+    let held = cached(
+        BUNDLED.lock().unwrap_or_else(|e| e.into_inner()).as_ref(),
+        mtime,
+    );
+    let answer = match held {
         Some(answer) => answer,
+        // Unlocked while the CLI runs, so a caller on the main thread never waits on a worker's
+        // run; two callers at once may both run it.
         None => {
             let answer = run_cli_version(&cli);
-            *g = Some((mtime, answer.clone()));
+            *BUNDLED.lock().unwrap_or_else(|e| e.into_inner()) = Some((mtime, answer.clone()));
             answer
         }
     };

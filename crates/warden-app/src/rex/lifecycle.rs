@@ -1350,12 +1350,21 @@ impl AfterStop {
     }
 }
 
-/// An update under way: the builds it goes `(from, to)`, the tabs loaded before it, and
-/// `(window, tab)` for each window whose active tab is one of them.
+/// An update under way: the builds it goes `(from, to)`, the tabs loaded before it, and each
+/// window whose active tab was one of them.
 struct Update {
     builds: (super::server::ServerBuild, super::server::ServerBuild),
     reload: Vec<String>,
-    active: Vec<(String, String)>,
+    active: Vec<WasActive>,
+}
+
+/// A window whose active tab an update let go: `tab`, and `leaned`, the tab active once it had
+/// gone ([`Registry::unload`](crate::registry::Registry::unload)'s neighbour). `tab` shows again
+/// only while `leaned` is still active, so a tab the user picked meanwhile stays.
+struct WasActive {
+    window: String,
+    tab: String,
+    leaned: Option<String>,
 }
 
 /// [`sleep_server`] or [`update_server`], as `after` says.
@@ -1404,7 +1413,7 @@ fn stop_flow(
                 confirm(&main, &label, after.confirm(&server), &plan)
             }
             Ok(plan) => {
-                let update = builds.map(|builds| {
+                let mut update = builds.map(|builds| {
                     let reload = loaded_on(&main, &server);
                     let active = active_among(&main, &reload);
                     Update {
@@ -1414,6 +1423,9 @@ fn stop_flow(
                     }
                 });
                 let projects = let_go(&main, |_, s| s == server);
+                if let Some(u) = update.as_mut() {
+                    lean_after_let_go(&main, &mut u.active);
+                }
                 stop_server(&main, label, server, plan, titles, projects, update);
             }
         });
@@ -1650,19 +1662,41 @@ fn loaded_on(app: &AppHandle, server: &str) -> Vec<String> {
     tabs
 }
 
-/// `(window, tab)` for each window whose active tab is one of `tabs` (main thread).
-fn active_among(app: &AppHandle, tabs: &[String]) -> Vec<(String, String)> {
+/// Each window whose active tab is one of `tabs` (main thread); `leaned` is filled in once they
+/// have been let go ([`lean_after_let_go`]).
+fn active_among(app: &AppHandle, tabs: &[String]) -> Vec<WasActive> {
     let st = app.state::<ManagerState>();
     let m = st.lock();
     m.windows
         .iter()
         .filter_map(|(l, ws)| {
             let id = ws.registry.active_tab()?;
-            tabs.iter()
-                .any(|t| t == id)
-                .then(|| (l.clone(), id.to_owned()))
+            tabs.iter().any(|t| t == id).then(|| WasActive {
+                window: l.clone(),
+                tab: id.to_owned(),
+                leaned: None,
+            })
         })
         .collect()
+}
+
+/// Record the tab each of `active`'s windows shows now its tab was let go (main thread).
+fn lean_after_let_go(app: &AppHandle, active: &mut [WasActive]) {
+    let st = app.state::<ManagerState>();
+    let m = st.lock();
+    for a in active {
+        a.leaned = m
+            .windows
+            .get(&a.window)
+            .and_then(|ws| ws.registry.active_tab())
+            .map(str::to_owned);
+    }
+}
+
+/// Whether window `was`'s tab shows again: the window still holds it, and nobody has picked
+/// another tab since it was let go — the active tab is still the one it leaned to.
+fn restores(was: &WasActive, holds: bool, active_now: Option<&str>) -> bool {
+    holds && active_now == was.leaned.as_deref()
 }
 
 /// Sleep `server` as `plan` says on a worker — or, with an `update`, update it — then repaint
@@ -1728,11 +1762,13 @@ fn stop_server(
 
 /// After an update (main thread): each tab loaded before it loads again in every window holding
 /// it, as a launch's `load_on_open` does, and each window whose active tab it was shows it again
-/// as active; then each agent record of `wake` wakes in its tab's window, a tab that isn't loaded
-/// included (the wake runs on its Rex session, as an All Agents row's does). The wakes that can't
-/// start go to each window's error banner as one message (`label`'s, for a tab no window holds),
-/// and the rest still wake.
+/// as active unless the user has picked another tab since ([`restores`]) — the focused window
+/// last, so keyboard focus ends there. Then each agent record of `wake` wakes in its tab's
+/// window, a tab that isn't loaded included (the wake runs on its Rex session, as an All Agents
+/// row's does). The wakes that fail reach each window's error banner as one message once all
+/// have ended (`label`'s, for a tab no window holds), and the rest still wake.
 fn reload_and_wake(app: &AppHandle, label: &str, update: &Update, wake: &[String]) {
+    let focused = crate::focused_label(app).unwrap_or_else(|| label.to_owned());
     let mut refreshed = Vec::new();
     let mut shown = Vec::new();
     {
@@ -1749,16 +1785,29 @@ fn reload_and_wake(app: &AppHandle, label: &str, update: &Update, wake: &[String
                 }
                 any = true;
             }
-            let was = update.active.iter().find(|(w, _)| w == l).map(|(_, t)| t);
-            if let Some(id) = was.filter(|id| ws.registry.holds_tab(id)) {
-                if let Err(e) = ws.registry.activate(id) {
-                    log::error!("{l}: tab {id:?}: re-activate after the Rex server update: {e}");
-                }
-                shown.push((l.clone(), id.clone()));
-                any = true;
-            }
             if any {
                 refreshed.push(l.clone());
+            }
+        }
+        let mut restore: Vec<&WasActive> = update.active.iter().collect();
+        restore.sort_by_key(|a| a.window == focused);
+        for a in restore {
+            let Some(ws) = m.windows.get_mut(&a.window) else {
+                continue;
+            };
+            if !restores(a, ws.registry.holds_tab(&a.tab), ws.registry.active_tab()) {
+                continue;
+            }
+            if let Err(e) = ws.registry.activate(&a.tab) {
+                log::error!(
+                    "{}: tab {:?}: re-activate after the Rex server update: {e}",
+                    a.window,
+                    a.tab
+                );
+            }
+            shown.push((a.window.clone(), a.tab.clone()));
+            if !refreshed.contains(&a.window) {
+                refreshed.push(a.window.clone());
             }
         }
         for l in &refreshed {
@@ -1784,9 +1833,10 @@ fn reload_and_wake(app: &AppHandle, label: &str, update: &Update, wake: &[String
     let Some(store) = app.try_state::<Mutex<AgentStore>>() else {
         return;
     };
-    let mut refused: Vec<(String, Vec<String>)> = Vec::new();
+    let batch = WakeBatch::new(app, wake.len());
     for id in wake {
         let Some(tab) = lock(&store).project_of_record(id) else {
+            batch.ended(None);
             continue;
         };
         let owner = {
@@ -1795,24 +1845,69 @@ fn reload_and_wake(app: &AppHandle, label: &str, update: &Update, wake: &[String
             m.project_owner(&tab).cloned()
         };
         let at = owner.unwrap_or_else(|| label.to_owned());
-        if let Err(e) = run(app, &at, &tab, AgentOp::Wake(id.clone())) {
-            log::warn!("{at}: tab {tab:?}: agent {id}: no wake after the update: {e}");
-            match refused.iter_mut().find(|(w, _)| *w == at) {
-                Some((_, why)) => why.push(e),
-                None => refused.push((at, vec![e])),
+        let op = AgentOp::Wake(id.clone());
+        if let Err(e) = run_in(app, &at, &tab, op, Some(batch.clone())) {
+            batch.ended(Some((at, format!("tab {tab:?}: agent {id}: {e}"), e)));
+        }
+    }
+}
+
+/// The update's wakes, run together: each failure is logged as it ends, and once every wake has
+/// ended each window with failures gets one error banner for them all
+/// ([`wake_failures_message`]).
+#[derive(Clone)]
+struct WakeBatch(std::sync::Arc<Mutex<WakeTally>>);
+
+struct WakeTally {
+    app: AppHandle,
+    left: usize,
+    /// `(window, reasons)` in the order windows first failed.
+    failed: Vec<(String, Vec<String>)>,
+}
+
+impl WakeBatch {
+    fn new(app: &AppHandle, wakes: usize) -> Self {
+        WakeBatch(std::sync::Arc::new(Mutex::new(WakeTally {
+            app: app.clone(),
+            left: wakes,
+            failed: Vec::new(),
+        })))
+    }
+
+    /// One wake ended — `failed` `(window, what, reason)` when it failed. The last to end posts
+    /// the banners.
+    fn ended(&self, failed: Option<(String, String, String)>) {
+        let mut t = lock(&self.0);
+        if let Some((window, what, why)) = failed {
+            log::warn!("{window}: {what}: no wake after the Rex update: {why}");
+            match t.failed.iter_mut().find(|(w, _)| *w == window) {
+                Some((_, all)) => all.push(why),
+                None => t.failed.push((window, vec![why])),
+            }
+        }
+        t.left = t.left.saturating_sub(1);
+        if t.left > 0 {
+            return;
+        }
+        for (window, why) in std::mem::take(&mut t.failed) {
+            if let Some(message) = wake_failures_message(&why) {
+                banner(&t.app, &window, &message);
             }
         }
     }
-    for (at, why) in refused {
-        let message = match why.as_slice() {
-            [one] => format!("couldn't wake an agent after the update: {one}"),
-            [first, ..] => format!(
-                "couldn't wake {} agents after the update: {first}",
-                why.len()
-            ),
-            [] => continue,
-        };
-        banner(app, &at, &message);
+}
+
+/// One window's error banner for the update's wakes that failed there, `None` with none.
+fn wake_failures_message(why: &[String]) -> Option<String> {
+    match why {
+        [] => None,
+        [one] => Some(format!(
+            "couldn't wake an agent after the Rex update: {one}"
+        )),
+        [first, ..] => Some(format!(
+            "couldn't wake {} agents after the Rex update: {first}",
+            why.len()
+        )),
     }
 }
 
@@ -1822,6 +1917,18 @@ fn reload_and_wake(app: &AppHandle, label: &str, update: &Update, wake: &[String
 /// worker and lands through [`land`]. A live agent sleeping or closing lets its surfaces go
 /// first, in every window, so its window closing never reads as the agent exiting.
 pub fn run(app: &AppHandle, label: &str, tab_id: &str, op: AgentOp) -> Result<(), String> {
+    run_in(app, label, tab_id, op, None)
+}
+
+/// [`run`], one of `batch`'s when given: the worker's end reaches the batch, whose failures
+/// share one banner, in place of its own. An `Err` here never reached the worker.
+fn run_in(
+    app: &AppHandle,
+    label: &str,
+    tab_id: &str,
+    op: AgentOp,
+    batch: Option<WakeBatch>,
+) -> Result<(), String> {
     let store = app
         .try_state::<Mutex<AgentStore>>()
         .ok_or("agent tabs aren't available")?;
@@ -1857,10 +1964,12 @@ pub fn run(app: &AppHandle, label: &str, tab_id: &str, op: AgentOp) -> Result<()
     std::thread::Builder::new()
         .name("warden-agent-op".into())
         .spawn(move || {
+            // A batched op's failure reaches the batch, not the error banner.
             let land_on_main = |result: Result<AgentsOpened, String>| {
                 let (main, label, pane) = (app.clone(), label.clone(), req.pane_key.clone());
+                let banner_at = (batch.is_none() || result.is_ok()).then_some(label);
                 let _ = app.run_on_main_thread(move || {
-                    land(&main, Some(&label), &pane, result, focus_main)
+                    land(&main, banner_at.as_deref(), &pane, result, focus_main)
                 });
             };
             let done = match (
@@ -1872,6 +1981,13 @@ pub fn run(app: &AppHandle, label: &str, tab_id: &str, op: AgentOp) -> Result<()
                 }
                 _ => Err(format!("Rex server {}: no connection to Rex", req.server)),
             };
+            if let Some(batch) = &batch {
+                let failed = done.as_ref().err().map(|why| {
+                    let what = format!("tab {:?}: agent {op:?}", req.pane_key);
+                    (label.clone(), what, why.clone())
+                });
+                batch.ended(failed);
+            }
             if let Err(message) = done {
                 if let (Some(block), Some(attention)) =
                     (&dismissed, app.try_state::<Mutex<Attention>>())
@@ -3612,6 +3728,44 @@ mod tests {
             plan.unconfirmed(fewer).len(),
             1,
             "a loss not confirmed asks again"
+        );
+    }
+
+    #[test]
+    fn an_update_restores_a_window_tab_only_if_untouched() {
+        let was = super::WasActive {
+            window: "w".into(),
+            tab: "rex".into(),
+            leaned: Some("plain".into()),
+        };
+        assert!(super::restores(&was, true, Some("plain")));
+        assert!(
+            !super::restores(&was, true, Some("other")),
+            "a tab the user picked meanwhile stays"
+        );
+        assert!(
+            !super::restores(&was, false, Some("plain")),
+            "gone from the window"
+        );
+        let blank = super::WasActive {
+            leaned: None,
+            ..was
+        };
+        assert!(super::restores(&blank, true, None));
+        assert!(!super::restores(&blank, true, Some("plain")));
+    }
+
+    #[test]
+    fn the_update_wakes_failing_share_one_message() {
+        use super::wake_failures_message as msg;
+        assert_eq!(msg(&[]), None);
+        assert_eq!(
+            msg(&["gone".into()]).as_deref(),
+            Some("couldn't wake an agent after the Rex update: gone")
+        );
+        assert_eq!(
+            msg(&["a".into(), "b".into(), "c".into()]).as_deref(),
+            Some("couldn't wake 3 agents after the Rex update: a")
         );
     }
 

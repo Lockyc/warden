@@ -339,7 +339,7 @@ fn announce_update(
 
 /// The focused window's label.
 #[cfg(target_os = "macos")]
-fn focused_label(app: &tauri::AppHandle) -> Option<String> {
+pub(crate) fn focused_label(app: &tauri::AppHandle) -> Option<String> {
     use tauri::Manager;
     let w = app
         .webview_windows()
