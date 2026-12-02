@@ -1560,8 +1560,6 @@ fn budgeted<T>(deadline: Instant, r: Result<T, RexError>) -> Result<T, RexError>
     r.map_err(|e| budget_error(deadline, e))
 }
 
-/// A failure of a call bounded by `deadline`, as a tab open reports it: a timeout, or any
-/// failure past the deadline, is `Unreachable`.
 /// Whether nothing answers on `endpoint`'s socket by `deadline`, tried every [`GONE_POLL`].
 /// Only a Unix socket is stopped by warden; any other endpoint reads as gone.
 fn gone_by(endpoint: &Endpoint, deadline: Instant) -> bool {
@@ -1579,6 +1577,8 @@ fn gone_by(endpoint: &Endpoint, deadline: Instant) -> bool {
     }
 }
 
+/// A failure of a call bounded by `deadline`, as a tab open reports it: a timeout, or any
+/// failure past the deadline, is `Unreachable`.
 fn budget_error(deadline: Instant, e: RexError) -> RexError {
     match e {
         RexError::Timeout => RexError::Unreachable,

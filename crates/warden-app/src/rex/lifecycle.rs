@@ -3566,6 +3566,7 @@ mod tests {
         let f = fake(Some("session:old"), vec![]);
         UPDATE_LINK.with_borrow(|link| {
             let link = link.as_ref().expect("an update link");
+            assert!(!link.exists(), "started only once the old server is gone");
             let _ = std::fs::remove_file(link);
             std::os::unix::fs::symlink(f.socket_path(), link).expect("link the new server");
         });
@@ -3663,6 +3664,21 @@ mod tests {
             !hub.inner.lock().stopping.contains("local"),
             "a later connection is followed again"
         );
+    }
+
+    #[test]
+    fn update_server_whose_old_server_stays_starts_nothing() {
+        let (f, _dir, hub, s) = updatable(restarting_autostart, true);
+        // Replies, but keeps serving: the old server never goes away.
+        f.on("server.stop", |_, _| Reply::ok(json!({})));
+        let plan = hub.plan_server_sleep(&s, "local", &title).expect("plan");
+        assert_eq!(
+            hub.update_server(&s, "local", &plan, &title),
+            Err(rex_client::RexError::Timeout)
+        );
+        assert!(!hub.inner.lock().stopping.contains("local"));
+        assert_eq!(state_of(&s, "a").unwrap().state, RecordState::Asleep);
+        assert_eq!(update_starts(), 0, "nothing starts over the old server");
     }
 
     #[test]
