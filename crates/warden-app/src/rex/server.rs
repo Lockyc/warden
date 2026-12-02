@@ -150,14 +150,35 @@ fn cached(
     entry.filter(|(at, _)| *at == mtime).map(|(_, r)| r.clone())
 }
 
+/// The mtime of a CLI whose last `rex version` timed out, until one call has reported it.
+static TIMED_OUT: Mutex<Option<SystemTime>> = Mutex::new(None);
+
+/// What `rex version` timing out reads as, the once it is reported.
+const DIDNT_FINISH: &str = "rex version didn't finish in time";
+
+/// The answer for a CLI last modified at `mtime`: `entry`'s, else a timeout `timed_out` holds for
+/// it — taken, so it is answered once and the next call runs the CLI again — else `None`: run it.
+fn lookup(
+    entry: Option<&(SystemTime, Result<ServerBuild, String>)>,
+    timed_out: &mut Option<SystemTime>,
+    mtime: SystemTime,
+) -> Option<Result<ServerBuild, String>> {
+    cached(entry, mtime).or_else(|| {
+        timed_out
+            .take()
+            .filter(|at| *at == mtime)
+            .map(|_| Err(DIDNT_FINISH.to_owned()))
+    })
+}
+
 /// Whether a worker is running `rex version` now ([`bundled_build`]), so one runs at a time.
 static READING: AtomicBool = AtomicBool::new(false);
 
 /// The build of the `rex` CLI inside Rex.app as last read: `Ok(None)` while it is being read. It
 /// never runs on the calling thread, so the main thread may ask: with no answer for the CLI as it
 /// is now (its mtime), a worker runs it — at most one at a time, bounded by
-/// [`AUTOSTART_DEADLINE`] — stores the answer and calls `read`. A run that times out stores
-/// nothing and calls nothing, so the next call runs it again.
+/// [`AUTOSTART_DEADLINE`] — stores the answer and calls `read`. A run that times out is answered
+/// as a failure once, uncached ([`lookup`]), so the call after that runs it again.
 pub fn bundled_build(
     read: impl FnOnce() + Send + 'static,
 ) -> Result<Option<ServerBuild>, RexError> {
@@ -165,8 +186,9 @@ pub fn bundled_build(
     let mtime = std::fs::metadata(&cli)
         .and_then(|m| m.modified())
         .map_err(|_| not_installed())?;
-    let held = cached(
+    let held = lookup(
         BUNDLED.lock().unwrap_or_else(|e| e.into_inner()).as_ref(),
+        &mut TIMED_OUT.lock().unwrap_or_else(|e| e.into_inner()),
         mtime,
     );
     if let Some(answer) = held {
@@ -179,17 +201,15 @@ pub fn bundled_build(
         .name("warden-rex-version".into())
         .spawn(move || {
             let ran = run_cli_version(&cli);
-            let answer = ran.cached();
-            match &answer {
-                Some(a) => {
-                    *BUNDLED.lock().unwrap_or_else(|e| e.into_inner()) = Some((mtime, a.clone()))
+            match ran.cached() {
+                Some(a) => *BUNDLED.lock().unwrap_or_else(|e| e.into_inner()) = Some((mtime, a)),
+                None => {
+                    log::warn!("Rex.app's {DIDNT_FINISH}");
+                    *TIMED_OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some(mtime);
                 }
-                None => log::warn!("Rex.app's rex version didn't finish in time"),
             }
             READING.store(false, Ordering::SeqCst);
-            if answer.is_some() {
-                read();
-            }
+            read();
         });
     if let Err(e) = spawned {
         READING.store(false, Ordering::SeqCst);
@@ -344,6 +364,31 @@ mod tests {
             Some(Err("rex version exited with 1".into()))
         );
         assert_eq!(Ran::Build(build.clone()).cached(), Some(Ok(build)));
+    }
+
+    #[test]
+    fn a_timeout_is_answered_once_then_run_again() {
+        let t0 = SystemTime::UNIX_EPOCH;
+        let t1 = t0 + Duration::from_secs(1);
+        let mut timed_out = Some(t0);
+        assert_eq!(
+            lookup(None, &mut timed_out, t0),
+            Some(Err(DIDNT_FINISH.to_owned())),
+            "the sync after the timeout reads it as a failure"
+        );
+        assert_eq!(lookup(None, &mut timed_out, t0), None, "the next runs it");
+        let mut stale = Some(t0);
+        assert_eq!(lookup(None, &mut stale, t1), None, "a changed CLI runs");
+        let build = ServerBuild {
+            version: "v".into(),
+            built_at: "b".into(),
+        };
+        let mut timed_out = Some(t0);
+        assert_eq!(
+            lookup(Some(&(t0, Ok(build.clone()))), &mut timed_out, t0),
+            Some(Ok(build)),
+            "a cached answer wins"
+        );
     }
 
     #[test]

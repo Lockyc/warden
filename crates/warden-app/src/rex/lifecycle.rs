@@ -1426,7 +1426,7 @@ pub fn current_list(app: &AppHandle, tab_id: &str) -> Option<AgentListDto> {
 /// (`warden:sleep-confirm`, every loss by name) and answers with this again. Otherwise
 /// every pane on the server lets go of its surface ([`let_go`]) and a worker sleeps the server
 /// ([`RexHub::sleep_server`]). A failure goes to `label`'s error banner; after the sleep the
-/// server's agent lists and presence repaint.
+/// server's agent lists and presence repaint. Refused while an update is under way on `server`.
 pub fn sleep_server(
     app: &AppHandle,
     label: &str,
@@ -1475,7 +1475,8 @@ impl AfterStop {
 }
 
 /// An update under way on `server`, marked on the hub ([`RexHub::begin_update`]) from the click
-/// until its flow ends on any path: dropping it clears the mark and re-syncs the server menu.
+/// until its flow ends on any path, its wakes included ([`WakeBatch`]): dropping it clears the
+/// mark and re-syncs the server menu.
 struct UpdateRun {
     app: AppHandle,
     server: String,
@@ -1539,6 +1540,9 @@ fn stop_flow(
 ) -> Result<(), String> {
     let hub = app.try_state::<RexHub>().ok_or("Rex isn't available")?;
     let run = match after {
+        AfterStop::Stay if hub.is_updating(server) => {
+            return Err(format!("Rex server {server}: {UPDATING}"))
+        }
         AfterStop::Stay => None,
         AfterStop::Update => Some(UpdateRun::begin(app, server)?),
     };
@@ -1926,13 +1930,19 @@ fn stop_server(
             };
             let main = app.clone();
             let _ = app.run_on_main_thread(move || {
-                let put_back = match &result {
-                    Ok(_) => true,
-                    Err(e) => e.old_server_up(),
+                let wakes = match &result {
+                    Ok(Slept::Done) => Some(Wakes::Updated),
+                    Ok(Slept::Unconfirmed(_)) => Some(Wakes::PutBack),
+                    Err(e) => e.old_server_up().then_some(Wakes::PutBack),
                 };
-                if let Some(u) = update.as_ref().filter(|_| put_back) {
-                    reload_and_wake(&main, &label, u, &plan.sleep);
-                }
+                // The wakes hold the update's mark until the last has ended.
+                let update = match (update, wakes) {
+                    (Some(u), Some(wakes)) => {
+                        reload_and_wake(&main, &label, u, &plan.sleep, wakes);
+                        None
+                    }
+                    (u, _) => u,
+                };
                 match result {
                     Ok(Slept::Done) => {}
                     Ok(Slept::Unconfirmed(now)) => {
@@ -1962,8 +1972,9 @@ fn stop_server(
 /// (the wake runs on its Rex session, as an All Agents row's does): one worker per project wakes
 /// its records in turn, the one it showed selected last so it ends selected ([`wake_order`]). A
 /// project no window holds keeps its agents asleep. The wakes that fail reach each window's error
-/// banner as one message once all have ended, and the rest still wake.
-fn reload_and_wake(app: &AppHandle, label: &str, update: &Update, wake: &[String]) {
+/// banner as one message once all have ended, and the rest still wake. The update's mark
+/// ([`UpdateRun`]) is held until then, so nothing stops or updates the server mid-wake.
+fn reload_and_wake(app: &AppHandle, label: &str, update: Update, wake: &[String], why: Wakes) {
     let focused = crate::focused_label(app).unwrap_or_else(|| label.to_owned());
     let mut refreshed: Vec<String> = Vec::new();
     let mut shown = Vec::new();
@@ -2028,11 +2039,16 @@ fn reload_and_wake(app: &AppHandle, label: &str, update: &Update, wake: &[String
     let Some(store) = app.try_state::<Mutex<AgentStore>>() else {
         return;
     };
+    let Update { selected, _run, .. } = update;
     let order = {
         let store = lock(&store);
-        wake_order(wake, |id| store.project_of_record(id), &update.selected)
+        wake_order(wake, |id| store.project_of_record(id), &selected)
     };
-    let batch = WakeBatch::new(app, order.iter().map(|(_, ids)| ids.len()).sum());
+    let wakes = order.iter().map(|(_, ids)| ids.len()).sum();
+    if wakes == 0 {
+        return;
+    }
+    let batch = WakeBatch::new(app, wakes, why, _run);
     for (tab, ids) in order {
         let owner = {
             let st = app.state::<ManagerState>();
@@ -2131,64 +2147,95 @@ fn wake_in_turn(app: &AppHandle, label: &str, tab_id: &str, ids: Vec<String>, ba
     }
 }
 
+/// Why [`reload_and_wake`] wakes the agents: the update finished, or it left the old server
+/// running (cancelled at a re-confirm, or its stop refused) and they go back on it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Wakes {
+    Updated,
+    PutBack,
+}
+
+impl Wakes {
+    /// What the wakes follow, as their failure banner says it.
+    fn after(self) -> &'static str {
+        match self {
+            Wakes::Updated => "the Rex update",
+            Wakes::PutBack => "the cancelled update",
+        }
+    }
+}
+
 /// The update's wakes, run together: each failure is logged as it ends, and once every wake has
 /// ended each window with failures gets one error banner for them all
-/// ([`wake_failures_message`]).
+/// ([`wake_failures_message`]), and the update's mark is cleared.
 #[derive(Clone)]
 struct WakeBatch(std::sync::Arc<Mutex<WakeTally>>);
 
 struct WakeTally {
     app: AppHandle,
     left: usize,
+    why: Wakes,
     /// `(window, reasons)` in the order windows first failed.
     failed: Vec<(String, Vec<String>)>,
+    /// The update's mark, dropped once the last wake has ended.
+    run: Option<UpdateRun>,
 }
 
 impl WakeBatch {
-    fn new(app: &AppHandle, wakes: usize) -> Self {
+    fn new(app: &AppHandle, wakes: usize, why: Wakes, run: UpdateRun) -> Self {
         WakeBatch(std::sync::Arc::new(Mutex::new(WakeTally {
             app: app.clone(),
             left: wakes,
+            why,
             failed: Vec::new(),
+            run: Some(run),
         })))
     }
 
     /// One wake ended — `failed` `(window, what, reason)` when it failed. The last to end posts
-    /// the banners, with the tally unlocked.
+    /// the banners and clears the update's mark, with the tally unlocked.
     fn ended(&self, failed: Option<(String, String, String)>) {
-        let (app, failed) = {
+        let (app, why, failed, run) = {
             let mut t = lock(&self.0);
-            if let Some((window, what, why)) = failed {
-                log::warn!("{window}: {what}: no wake after the Rex update: {why}");
+            if let Some((window, what, reason)) = failed {
+                log::warn!(
+                    "{window}: {what}: no wake after {}: {reason}",
+                    t.why.after()
+                );
                 match t.failed.iter_mut().find(|(w, _)| *w == window) {
-                    Some((_, all)) => all.push(why),
-                    None => t.failed.push((window, vec![why])),
+                    Some((_, all)) => all.push(reason),
+                    None => t.failed.push((window, vec![reason])),
                 }
             }
             t.left = t.left.saturating_sub(1);
             if t.left > 0 {
                 return;
             }
-            (t.app.clone(), std::mem::take(&mut t.failed))
+            (
+                t.app.clone(),
+                t.why,
+                std::mem::take(&mut t.failed),
+                t.run.take(),
+            )
         };
-        for (window, why) in failed {
-            if let Some(message) = wake_failures_message(&why) {
+        for (window, reasons) in failed {
+            if let Some(message) = wake_failures_message(&reasons, why) {
                 banner(&app, &window, &message);
             }
         }
+        drop(run);
     }
 }
 
-/// One window's error banner for the update's wakes that failed there, `None` with none.
-fn wake_failures_message(why: &[String]) -> Option<String> {
-    match why {
+/// One window's error banner for the wakes `why` that failed there, `None` with none.
+fn wake_failures_message(failed: &[String], why: Wakes) -> Option<String> {
+    let after = why.after();
+    match failed {
         [] => None,
-        [one] => Some(format!(
-            "couldn't wake an agent after the Rex update: {one}"
-        )),
+        [one] => Some(format!("couldn't wake an agent after {after}: {one}")),
         [first, ..] => Some(format!(
-            "couldn't wake {} agents after the Rex update: {first}",
-            why.len()
+            "couldn't wake {} agents after {after}: {first}",
+            failed.len()
         )),
     }
 }
@@ -4049,15 +4096,24 @@ mod tests {
 
     #[test]
     fn the_update_wakes_failing_share_one_message() {
-        use super::wake_failures_message as msg;
-        assert_eq!(msg(&[]), None);
+        use super::{wake_failures_message as msg, Wakes};
+        assert_eq!(msg(&[], Wakes::Updated), None);
         assert_eq!(
-            msg(&["gone".into()]).as_deref(),
+            msg(&["gone".into()], Wakes::Updated).as_deref(),
             Some("couldn't wake an agent after the Rex update: gone")
         );
         assert_eq!(
-            msg(&["a".into(), "b".into(), "c".into()]).as_deref(),
+            msg(&["a".into(), "b".into(), "c".into()], Wakes::Updated).as_deref(),
             Some("couldn't wake 3 agents after the Rex update: a")
+        );
+        assert_eq!(
+            msg(&["a".into(), "b".into()], Wakes::PutBack).as_deref(),
+            Some("couldn't wake 2 agents after the cancelled update: a"),
+            "a put-back names no update that happened"
+        );
+        assert_eq!(
+            msg(&["gone".into()], Wakes::PutBack).as_deref(),
+            Some("couldn't wake an agent after the cancelled update: gone")
         );
     }
 
