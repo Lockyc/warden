@@ -101,7 +101,6 @@ pub fn autostart_local_within(limit: Duration) -> Result<(), RexError> {
 }
 
 /// A Rex server build: its version and when it was built (RFC 3339 UTC, as Rex prints it).
-#[allow(dead_code)] // consumed by the Update Rex Server menu item
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ServerBuild {
     pub version: String,
@@ -127,7 +126,6 @@ pub fn parse_cli_version(out: &str) -> Option<ServerBuild> {
 }
 
 /// The build a `server.version` reply names.
-#[allow(dead_code)] // consumed by the Update Rex Server menu item
 pub fn parse_server_version(reply: &Value) -> Option<ServerBuild> {
     Some(ServerBuild {
         version: reply["rex_version"].as_str()?.to_string(),
@@ -137,7 +135,6 @@ pub fn parse_server_version(reply: &Value) -> Option<ServerBuild> {
 
 /// Whether `bundled` was built after `running`. Both are `Z` RFC 3339, so string order is time
 /// order.
-#[allow(dead_code)] // consumed by the Update Rex Server menu item
 pub fn newer(running: &ServerBuild, bundled: &ServerBuild) -> bool {
     bundled.built_at > running.built_at
 }
@@ -148,7 +145,6 @@ static BUNDLED: Mutex<Option<(SystemTime, ServerBuild)>> = Mutex::new(None);
 
 /// The build of the `rex` CLI inside Rex.app. Repeat calls cost one `stat` until the CLI file
 /// changes. Bounded by [`AUTOSTART_DEADLINE`].
-#[allow(dead_code)] // consumed by the Update Rex Server menu item
 pub fn bundled_build() -> Result<ServerBuild, RexError> {
     let cli = rex_app()?.join(REX_CLI);
     let mtime = std::fs::metadata(&cli)

@@ -3260,3 +3260,68 @@ mod all_agents_wiring {
         assert_eq!(ids, ["p", "q", "r"]);
     }
 }
+
+mod update_status {
+    use super::*;
+    use crate::rex::server::ServerBuild;
+
+    fn build(version: &str, built_at: &str) -> ServerBuild {
+        ServerBuild {
+            version: version.into(),
+            built_at: built_at.into(),
+        }
+    }
+
+    fn running_25() -> ServerBuild {
+        build("0.1.0-preview.25", "2026-11-20T10:00:00Z")
+    }
+
+    /// A hub connected to a fake whose `server.version` answers `reply`, bundled build `bundled`.
+    fn connected(reply: Value, bundled: ServerBuild) -> (RexHub, FakeServer, tempfile::TempDir) {
+        let fake = scripted(json!([]));
+        fake.reply("server.version", reply);
+        let dir = tempfile::tempdir().unwrap();
+        let (hub, _) = hub_on(fake.endpoint(), &dir);
+        hub.set_bundled_for_test(bundled);
+        hub.connect("local").expect("connect");
+        (hub, fake, dir)
+    }
+
+    fn version_reply(b: &ServerBuild) -> Value {
+        json!({"rex_version": b.version, "built_at": b.built_at})
+    }
+
+    #[test]
+    fn update_status_offers_a_newer_bundled_server() {
+        let bundled = build("0.1.0-preview.27", "2026-12-01T21:29:44Z");
+        let (hub, _f, _d) = connected(version_reply(&running_25()), bundled.clone());
+        assert_eq!(hub.update_status("local"), Ok((running_25(), bundled)));
+    }
+
+    #[test]
+    fn update_status_up_to_date() {
+        let (hub, _f, _d) = connected(version_reply(&running_25()), running_25());
+        assert_eq!(
+            hub.update_status("local"),
+            Err("up to date (0.1.0-preview.25)".to_owned())
+        );
+    }
+
+    #[test]
+    fn update_status_not_local() {
+        let (hub, _f, _d) = connected(version_reply(&running_25()), running_25());
+        assert_eq!(
+            hub.update_status("work"),
+            Err("only this Mac's server updates".to_owned())
+        );
+    }
+
+    #[test]
+    fn update_status_unreadable_version() {
+        let (hub, _f, _d) = connected(json!({}), running_25());
+        assert_eq!(
+            hub.update_status("local"),
+            Err("the running Rex server didn't say its version".to_owned())
+        );
+    }
+}

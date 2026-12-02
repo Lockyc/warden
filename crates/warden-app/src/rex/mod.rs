@@ -141,6 +141,8 @@ struct Inner {
     panes_busy: Mutex<HashSet<String>>,
     /// Signalled when a pane key is released.
     pane_free: Condvar,
+    /// Stands in for [`server::bundled_build`] in tests; `None` in production.
+    bundled_override: Mutex<Option<server::ServerBuild>>,
 }
 
 /// A pane key held by one call; released on drop.
@@ -305,6 +307,9 @@ struct Conn {
     endpoint: Endpoint,
     /// The server's `instance_id`, new on every start; `None` when it doesn't report one.
     instance: Option<String>,
+    /// What the server's `server.version` said when this connection was made; `None` when it
+    /// didn't answer.
+    build: Option<server::ServerBuild>,
     live: Vec<SessionInfo>,
     /// The `seq` of the response `live` came from: session events at or below it are in `live`.
     live_seq: u64,
@@ -391,6 +396,7 @@ impl RexHub {
                 subscribers: Mutex::default(),
                 panes_busy: Mutex::default(),
                 pane_free: Condvar::new(),
+                bundled_override: Mutex::new(None),
             }),
         }
     }
@@ -1143,6 +1149,14 @@ impl Inner {
                 None
             }
         };
+        // Never fails or delays the connect beyond its own deadline: no answer stores no build.
+        let build = match call_seq(&client, "server.version", json!({}), deadline) {
+            Ok((_, v)) => server::parse_server_version(&v),
+            Err(e) => {
+                log::debug!("Rex {server}: no server.version ({e})");
+                None
+            }
+        };
         let client = Arc::new(client);
         let token = client.reconnect_token().map(str::to_owned);
         let (gen, restarted) = {
@@ -1166,6 +1180,7 @@ impl Inner {
                     client: client.clone(),
                     endpoint: endpoint.clone(),
                     instance,
+                    build,
                     live: parse_sessions(&list["sessions"]),
                     live_seq: seq,
                     owners: HashMap::new(),

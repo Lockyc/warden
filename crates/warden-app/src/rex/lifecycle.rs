@@ -551,6 +551,42 @@ impl RexHub {
         }
     }
 
+    /// `(running, bundled)` when `server` can update to the Rex.app's newer server; else why it
+    /// can't, as shown after the Update Rex Server item's dash.
+    #[allow(dead_code)] // consumed by the Update Rex Server menu item
+    pub fn update_status(
+        &self,
+        server: &str,
+    ) -> Result<(super::server::ServerBuild, super::server::ServerBuild), String> {
+        use super::server;
+        if server != server::LOCAL {
+            return Err("only this Mac's server updates".to_owned());
+        }
+        self.stoppable(server).map_err(str::to_owned)?;
+        let running = self
+            .inner
+            .lock()
+            .conns
+            .get(server)
+            .and_then(|c| c.build.clone())
+            .ok_or("the running Rex server didn't say its version")?;
+        let overridden = lock(&self.inner.bundled_override).clone();
+        let bundled = match overridden {
+            Some(b) => b,
+            None => server::bundled_build().map_err(|_| "Rex.app's server can't be read")?,
+        };
+        if server::newer(&running, &bundled) {
+            Ok((running, bundled))
+        } else {
+            Err(format!("up to date ({})", running.version))
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_bundled_for_test(&self, b: super::server::ServerBuild) {
+        *lock(&self.inner.bundled_override) = Some(b);
+    }
+
     /// What sleeping `server` does, from its session list as last heard: per listed session, the
     /// main pane mapped to it sleeps its live resumable agent records and loses the rest, matched
     /// against the session's windows — as the hub follows them, else read now
