@@ -1054,7 +1054,7 @@ pub struct AgentListDto {
     pub tab_id: String,
     /// Every tab not closed, in list order.
     pub rows: Vec<AgentRowDto>,
-    /// The groups holding a row, in list order.
+    /// The project's groups, empty ones too, in list order.
     pub groups: Vec<AgentGroupDto>,
     /// The closed fold, most recently closed first.
     pub closed: Vec<ClosedAgentDto>,

@@ -44,7 +44,7 @@ public. Rex is chosen per tab.
 | `rex/windows.rs` | Each attached session's windows (new, close, relabel) and every terminal block's status: its root OSC 7501 record and its title, from Rex's events. |
 | `rex/layout.rs` | A session window's split tree (`Layout`) as tiles and dividers for the page, and a config pane stack as the layout a new session is created with (`stack_layout`). |
 | `rex/column.rs` | A split pane's scratch column: one session whose windows are scratch tabs and whose split trees are the stacked panes — opening it (created from the config stack, retyped when restored), new tab, split, divider resize, closing a block or a tab, each block's size key. |
-| `rex/agents.rs`, `rex/agent_open.rs` | Agent records (group, order, resume, asleep/closed) and folded groups, and opening a main pane: which agents are live. |
+| `rex/agents.rs`, `rex/agent_open.rs` | Agent records (group, order, resume, asleep/closed) and each project's groups (order, fold; kept when empty), and opening a main pane: which agents are live. |
 | `rex/all_agents.rs` | The All Agents list: every project's awake agent tabs in one list, grouped by project (`warden:agents` for the pinned row); the shown agent's project is the one whose column All Agents holds. |
 | `rex/lifecycle.rs` | The agent tab list: new, wake, sleep, close, reopen, fork, rename (`RexHub::agent_op`), which agent shows (`settle`, an open's too), following a pane's windows and statuses, storing reported resume commands, and the list `warden:agents` carries. |
 | `rex/attention.rs` | Which agent tabs need you (blocked, or finished at a stamp not yet seen), and which change raises a banner. |
