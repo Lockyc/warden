@@ -2298,6 +2298,21 @@ fn agent_fold(
     })
 }
 
+/// Move tab `tab_id`'s agent group `group` to `index` among its other groups, with its tabs.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn agent_group_move(
+    window: tauri::WebviewWindow,
+    tab_id: String,
+    group: String,
+    index: usize,
+) -> Result<(), String> {
+    use tauri::Manager;
+    rex::lifecycle::edit(window.app_handle(), &tab_id, |s| {
+        s.move_group(&tab_id, &group, index)
+    })
+}
+
 /// Remove tab `tab_id`'s agent group `group`; its tabs become ungrouped. A group already gone
 /// is done.
 #[cfg(target_os = "macos")]
@@ -3458,6 +3473,7 @@ fn main() {
             agent_rename,
             agent_group,
             agent_group_remove,
+            agent_group_move,
             agent_reorder,
             agent_fold,
             agent_fold_family,

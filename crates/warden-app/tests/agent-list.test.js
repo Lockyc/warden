@@ -10,10 +10,21 @@ const ctx = vm.createContext({});
 vm.runInContext(fs.readFileSync(path.join(__dirname, "../ui/agent-list.js"), "utf8"), ctx, {
   filename: "agent-list.js",
 });
-const { agentTitle, agentTabAttention, agentAncestors, agentDropOnRow } = vm.runInContext(
-  "({ agentTitle, agentTabAttention, agentAncestors, agentDropOnRow })",
+const { agentTitle, agentTabAttention, agentAncestors, agentDropOnRow, agentGroupDrop } = vm.runInContext(
+  "({ agentTitle, agentTabAttention, agentAncestors, agentDropOnRow, agentGroupDrop })",
   ctx,
 );
+
+test("a dragged group lands among the others by their midpoints", () => {
+  const blocks = [
+    { name: "g", top: 100, bottom: 200 },
+    { name: "h", top: 200, bottom: 240 },
+  ];
+  assert.deepStrictEqual(plain(agentGroupDrop(blocks, 90)), { index: 0, mark: "g", cls: "drop-before" });
+  assert.deepStrictEqual(plain(agentGroupDrop(blocks, 160)), { index: 1, mark: "h", cls: "drop-before" });
+  assert.deepStrictEqual(plain(agentGroupDrop(blocks, 230)), { index: 2, mark: "h", cls: "drop-after" });
+  assert.strictEqual(agentGroupDrop([], 50), null, "no other group to move among");
+});
 const plain = (v) => (v === null ? null : JSON.parse(JSON.stringify(v)));
 
 const row = (id, parent = null, group = null, extra = {}) => ({ id, parent, group, state: "idle", ...extra });

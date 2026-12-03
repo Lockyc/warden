@@ -445,6 +445,10 @@
       .a-grows .a-row.k { --a-pad: 6px; }
       .a-gempty { margin-left: 11px; padding: 5px 6px; color: #6b7280; font-size: 0.9em; font-style: italic; }
       .a-gempty.over { color: #c3ccd8; box-shadow: inset 0 0 0 1px #56b4e9; border-radius: 4px; }
+      /* A group being dragged, and where it would land: before a header, or after a group's last
+         row (its header when folded). */
+      .a-group.named.dragging, .a-grows.dragging, .a-actions.dragging { opacity: 0.35; }
+      .a-group.named.drop-after, .a-grows.drop-after, .a-actions.drop-after { box-shadow: inset 0 -2px 0 #56b4e9; }
       /* `--a-pad` is the row's left inset, `--a-line` its name line's height: the caret and the
          guides' elbows are placed on that line, not the row's middle. */
       .a-row { --a-pad: 6px; --a-line: 1.4em; position: relative; padding-left: var(--a-pad); }
@@ -2345,7 +2349,8 @@
         return h;
       }
       // A named group's header (`n` its tabs drawn in it): the fold, the count, a rule, `+` (a new
-      // agent tab in the group) and ⋯ (its actions, as is a right-click).
+      // agent tab in the group) and ⋯ (its actions, as is a right-click). A press folds it, or
+      // drags the group among the others (`groupMouseDown`).
       function groupHeader(tab, g, n) {
         const h = agentEl("div", "a-group named");
         h.classList.toggle("folded", g.folded);
@@ -2363,10 +2368,7 @@
         more.classList.toggle("on", agentUi.groupOpen === g.name);
         more.title = "Remove group";
         h.append(add, more);
-        h.addEventListener("click", (e) => {
-          if (e.target.closest("button")) return;
-          agentCall("agent_fold", { tabId: tab, group: g.name, folded: !g.folded });
-        });
+        h.addEventListener("mousedown", (e) => groupMouseDown(e, tab, g, h));
         h.addEventListener("contextmenu", (e) => {
           e.preventDefault();
           toggleGroupActions(g.name);
@@ -2446,9 +2448,50 @@
         window.addEventListener("mouseup", dragEnd);
         window.addEventListener("blur", dragEnd);
       }
+      // A named group's header, by the same gesture: a press that moves drags the group, with its
+      // tabs, among the other groups (`agent_group_move`); one that doesn't folds it.
+      function groupMouseDown(e, tab, g, head) {
+        if (e.button !== 0 || e.target.closest("button")) return;
+        drag = { tab, group: g.name, folded: g.folded, head, startY: e.clientY, moved: false, drop: null };
+        window.addEventListener("mousemove", dragMove);
+        window.addEventListener("mouseup", dragEnd);
+        window.addEventListener("blur", dragEnd);
+      }
+      // Each named group's block — its header and what is drawn under it up to the next header.
+      function groupBlocks() {
+        return [...document.querySelectorAll("#agents-list .a-group.named")].map((head) => {
+          const els = [head];
+          for (let x = head.nextElementSibling; x && !x.matches(".a-group, .a-newdrop, .a-empty"); x = x.nextElementSibling) {
+            els.push(x);
+          }
+          const top = head.getBoundingClientRect().top;
+          const bottom = els[els.length - 1].getBoundingClientRect().bottom;
+          return { name: head.dataset.group, top, bottom, els };
+        });
+      }
+      function groupDropAt(y) {
+        const blocks = groupBlocks().filter((b) => b.name !== drag.group);
+        const t = agentGroupDrop(blocks, y);
+        if (!t) return null;
+        const b = blocks.find((x) => x.name === t.mark);
+        return { groupMove: true, index: t.index, el: t.cls === "drop-before" ? b.els[0] : b.els[b.els.length - 1], cls: t.cls };
+      }
       function dragMove(e) {
         if (!drag) return;
         if (e.buttons === 0) return dragEnd(e);
+        if (!drag.moved && drag.group !== undefined) {
+          if (Math.abs(e.clientY - drag.startY) < 4) return;
+          drag.moved = true;
+          const mine = groupBlocks().find((b) => b.name === drag.group);
+          if (mine) mine.els.forEach((x) => x.classList.add("dragging"));
+        }
+        if (drag.group !== undefined) {
+          drag.drop = groupDropAt(e.clientY);
+          document.querySelectorAll("#agents .drop-before, #agents .drop-after")
+            .forEach((x) => x.classList.remove("drop-before", "drop-after"));
+          if (drag.drop) drag.drop.el.classList.add(drag.drop.cls);
+          return;
+        }
         if (!drag.moved) {
           if (Math.abs(e.clientY - drag.startY) < 4) return;
           drag.moved = true;
@@ -2474,6 +2517,15 @@
         window.removeEventListener("mouseup", dragEnd);
         window.removeEventListener("blur", dragEnd);
         if (!d) return;
+        if (d.group !== undefined) {
+          if (!d.moved) {
+            if (e.type === "mouseup") agentCall("agent_fold", { tabId: d.tab, group: d.group, folded: !d.folded });
+            return;
+          }
+          renderAgents(); // drops the drag marks
+          if (d.drop) agentCall("agent_group_move", { tabId: d.tab, group: d.group, index: d.drop.index });
+          return;
+        }
         if (!d.moved) {
           if (e.type !== "mouseup" || !d.click) return;
           // Selecting an asleep row wakes it, so its click waits out a double-click (a rename,

@@ -225,12 +225,36 @@ impl AgentStore {
         {
             r.group = None;
         }
+        self.renumber(project);
+        true
+    }
+
+    /// Move `project`'s `group` to `index` among its other groups, last past their end. False
+    /// for an unknown group.
+    pub fn move_group(&mut self, project: &str, group: &str, index: usize) -> bool {
+        let slots: Vec<usize> = (0..self.groups.len())
+            .filter(|&i| self.groups[i].project == project)
+            .collect();
+        let Some(at) = slots.iter().position(|&i| self.groups[i].name == group) else {
+            return false;
+        };
+        let mut order: Vec<Group> = slots.iter().map(|&i| self.groups[i].clone()).collect();
+        let moved = order.remove(at);
+        order.insert(index.min(order.len()), moved);
+        for (&i, g) in slots.iter().zip(order) {
+            self.groups[i] = g;
+        }
+        self.renumber(project);
+        true
+    }
+
+    /// Number `project`'s positions in list order ([`in_list_order`]) and persist.
+    fn renumber(&mut self, project: &str) {
         let mut list = in_list_order(&self.records(project), &self.groups(project));
         for (i, r) in list.iter_mut().enumerate() {
             r.position = i as u32;
         }
         self.set_project(project, list);
-        true
     }
 
     /// Append each group a record names that its project's list lacks, ordered as the list
@@ -1548,6 +1572,24 @@ mod tests {
             "a later save doesn't bring it back"
         );
         assert!(!s.remove_group("p", "g"));
+    }
+
+    #[test]
+    fn moving_a_group_reorders_the_list_and_renumbers() {
+        let mut s = three();
+        assert!(put(&mut s, "a", Some("g"), None));
+        assert!(put(&mut s, "b", Some("h"), None));
+        let mut other = rec("o", RecordState::Live, Some("o"), None);
+        other.project = "q".into();
+        other.group = Some("x".into());
+        s.upsert(other);
+        assert!(s.move_group("p", "h", 0));
+        assert_eq!(s.groups("p"), ["h", "g"]);
+        assert_eq!(s.groups("q"), ["x"], "another project's groups stay");
+        assert_eq!(ids(&s), ["c", "b", "a"], "positions follow the list");
+        assert!(s.move_group("p", "h", 9), "past the end: last");
+        assert_eq!(s.groups("p"), ["g", "h"]);
+        assert!(!s.move_group("p", "nope", 0));
     }
 
     #[test]

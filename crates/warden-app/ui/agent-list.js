@@ -107,6 +107,18 @@ function agentDropOnRow(rows, dragId, rowId, after, shown) {
   return { group, index: peers.indexOf(root) + 1, mark: lastOf(root), cls: "drop-after" };
 }
 
+// Where a group dragged to `y` lands among the other groups, `blocks` (each `{ name, top,
+// bottom }`, its header and rows, in list order): `{ index, mark, cls }`, the index among them
+// past every block whose middle is above `y`, and the mark before the block it goes ahead of, or
+// after the last. `null` with no other group.
+function agentGroupDrop(blocks, y) {
+  if (!blocks.length) return null;
+  const index = blocks.filter((b) => (b.top + b.bottom) / 2 < y).length;
+  return index < blocks.length
+    ? { index, mark: blocks[index].name, cls: "drop-before" }
+    : { index, mark: blocks[index - 1].name, cls: "drop-after" };
+}
+
 // Whether a row of `rows` had its prompt cache go cold (`cache`, epoch seconds) after `since`, when
 // the list was built, and by `now`: the list's Cold Cache group is then stale and is pulled again.
 const agentColdDue = (rows, since, now) => rows.some((r) => r.cache && r.cache > since && r.cache <= now);
