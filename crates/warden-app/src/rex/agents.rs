@@ -4,8 +4,8 @@
 //!
 //! One JSON file beside `store.rs`'s, scoped per config file by
 //! `shell_core::config_scoped_filename`, written atomically on every change. `reconcile` is the
-//! pure merge of a project's records with its session's current windows. Folded groups persist
-//! beside the records.
+//! pure merge of a project's records with its session's current windows. Each project's groups
+//! (their order and fold) persist beside the records and outlive the tabs in them.
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -149,11 +149,14 @@ pub enum Place {
     },
 }
 
-/// A folded group of a project's list.
+/// A named group of a project's list. The store's list of them is the one home of which groups
+/// a project has and their order; a record's `group` names one.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-struct Fold {
+struct Group {
     project: String,
-    group: String,
+    name: String,
+    #[serde(default)]
+    folded: bool,
 }
 
 /// The file's shape.
@@ -161,16 +164,16 @@ struct Fold {
 struct Saved {
     records: Vec<AgentRecord>,
     #[serde(default)]
-    folded: Vec<Fold>,
+    groups: Vec<Group>,
 }
 
-/// Every record and folded group, plus where they persist. `path: None` (the `Default`) keeps
-/// them in memory only.
+/// Every record and group, plus where they persist. `path: None` (the `Default`) keeps them in
+/// memory only.
 #[derive(Debug, Default)]
 pub struct AgentStore {
     path: Option<PathBuf>,
     records: Vec<AgentRecord>,
-    folded: Vec<Fold>,
+    groups: Vec<Group>,
 }
 
 impl AgentStore {
@@ -180,7 +183,7 @@ impl AgentStore {
     pub fn load(path: PathBuf) -> Self {
         let Saved {
             mut records,
-            folded,
+            groups,
         } = crate::session::read_json(&path);
         for r in &mut records {
             if r.resume.as_deref().is_some_and(|c| !resume_is_safe(c)) {
@@ -188,11 +191,77 @@ impl AgentStore {
             }
         }
         records.retain(|r| r.state == RecordState::Live || r.resume.is_some());
-        AgentStore {
+        let mut store = AgentStore {
             path: Some(path),
             records,
-            folded,
+            groups,
+        };
+        store.adopt_groups();
+        store
+    }
+
+    /// `project`'s groups, in list order.
+    pub fn groups(&self, project: &str) -> Vec<String> {
+        self.groups
+            .iter()
+            .filter(|g| g.project == project)
+            .map(|g| g.name.clone())
+            .collect()
+    }
+
+    /// Forget `project`'s `group`; every record in it, closed ones too, becomes ungrouped. False
+    /// for an unknown group.
+    pub fn remove_group(&mut self, project: &str, group: &str) -> bool {
+        let before = self.groups.len();
+        self.groups
+            .retain(|g| !(g.project == project && g.name == group));
+        if self.groups.len() == before {
+            return false;
         }
+        for r in self
+            .records
+            .iter_mut()
+            .filter(|r| r.project == project && r.group.as_deref() == Some(group))
+        {
+            r.group = None;
+        }
+        self.save();
+        true
+    }
+
+    /// Append each group a record names that its project's list lacks, ordered as the list
+    /// showed them before they were stored: by their first open record's position.
+    fn adopt_groups(&mut self) {
+        let mut missing: Vec<(String, u32, String)> = Vec::new();
+        for r in &self.records {
+            let Some(name) = &r.group else { continue };
+            if self
+                .groups
+                .iter()
+                .any(|g| g.project == r.project && g.name == *name)
+            {
+                continue;
+            }
+            let at = if r.state == RecordState::Closed {
+                u32::MAX
+            } else {
+                r.position
+            };
+            match missing
+                .iter_mut()
+                .find(|(p, _, n)| *p == r.project && n == name)
+            {
+                Some(m) => m.1 = m.1.min(at),
+                None => missing.push((r.project.clone(), at, name.clone())),
+            }
+        }
+        missing.sort();
+        self.groups
+            .extend(missing.into_iter().map(|(project, _, name)| Group {
+                project,
+                name,
+                folded: false,
+            }));
     }
 
     /// Make `id` `project`'s one selected record. False (nothing changes) for a record that isn't
@@ -232,7 +301,8 @@ impl AgentStore {
     /// Move `project`'s record `id`, with its forks, to `to`. Closed records keep their place.
     /// Positions are renumbered in list order ([`in_list_order`]). False for an unknown record.
     pub fn place(&mut self, project: &str, id: &str, to: Place) -> bool {
-        let mut list = in_list_order(&self.records(project));
+        let groups = self.groups(project);
+        let mut list = in_list_order(&self.records(project), &groups);
         let Some(at) = list.iter().position(|r| r.id == id) else {
             return false;
         };
@@ -256,7 +326,7 @@ impl AgentStore {
                 for (&i, p) in order.iter().zip(slots) {
                     list[i].position = p;
                 }
-                list = in_list_order(&list);
+                list = in_list_order(&list, &groups);
             }
             Place::Root { group, index } => {
                 let group: Option<String> = group
@@ -300,9 +370,20 @@ impl AgentStore {
                 let to = match (members.get(index.unwrap_or(usize::MAX)), members.last()) {
                     (Some(&i), _) => i,
                     (None, Some(&last)) => end(last),
-                    // The first ungrouped record tops the list; a new group follows every other.
+                    // The first ungrouped record tops the list; the first of a group goes before
+                    // the groups stored after it (a new group is stored last).
                     (None, None) if group.is_none() => 0,
-                    (None, None) => rest.len(),
+                    (None, None) => {
+                        let rank = |g: &str| groups.iter().position(|x| x == g);
+                        let mine = group.as_deref().and_then(rank).unwrap_or(usize::MAX);
+                        rest.iter()
+                            .position(|r| {
+                                r.group
+                                    .as_deref()
+                                    .is_some_and(|g| rank(g).unwrap_or(usize::MAX) > mine)
+                            })
+                            .unwrap_or(rest.len())
+                    }
                 };
                 rest.splice(to..to, family);
                 list = rest;
@@ -331,30 +412,27 @@ impl AgentStore {
         true
     }
 
-    /// Fold or unfold `project`'s `group`.
+    /// Fold or unfold `project`'s `group`; an unknown group is left alone.
     pub fn set_folded(&mut self, project: &str, group: &str, folded: bool) {
-        let fold = Fold {
-            project: project.into(),
-            group: group.into(),
-        };
-        let had = self.folded.contains(&fold);
-        if had == folded {
+        let Some(g) = self
+            .groups
+            .iter_mut()
+            .find(|g| g.project == project && g.name == group)
+        else {
             return;
+        };
+        if g.folded != folded {
+            g.folded = folded;
+            self.save();
         }
-        if folded {
-            self.folded.push(fold);
-        } else {
-            self.folded.retain(|f| *f != fold);
-        }
-        self.save();
     }
 
     /// `project`'s folded groups.
     pub fn folded(&self, project: &str) -> Vec<String> {
-        self.folded
+        self.groups
             .iter()
-            .filter(|f| f.project == project)
-            .map(|f| f.group.clone())
+            .filter(|g| g.project == project && g.folded)
+            .map(|g| g.name.clone())
             .collect()
     }
 
@@ -369,7 +447,6 @@ impl AgentStore {
         });
         let cleared = self.records.len() != before;
         if cleared {
-            self.drop_orphan_folds();
             self.save();
         }
         cleared
@@ -386,7 +463,6 @@ impl AgentStore {
         let project = r.project.clone();
         if r.exit(now) {
             self.records.retain(|r| r.id != id);
-            self.drop_orphan_folds();
         }
         self.save();
         Some(project)
@@ -409,17 +485,9 @@ impl AgentStore {
         }
         let changed = self.records != before;
         if changed {
-            self.drop_orphan_folds();
             self.save();
         }
         changed
-    }
-
-    /// Forget the folds of projects that no longer hold a record.
-    fn drop_orphan_folds(&mut self) {
-        let records = &self.records;
-        self.folded
-            .retain(|f| records.iter().any(|r| r.project == f.project));
     }
 
     /// Whether `project`, its session gone, has an agent its row can wake — the ghost on its
@@ -529,11 +597,13 @@ impl AgentStore {
         true
     }
 
-    fn save(&self) {
+    /// Store any group a record now names ([`Self::adopt_groups`]), then persist.
+    fn save(&mut self) {
+        self.adopt_groups();
         if let Some(path) = &self.path {
             let saved = Saved {
                 records: self.records.clone(),
-                folded: self.folded.clone(),
+                groups: self.groups.clone(),
             };
             if let Err(e) = crate::session::write_atomic(path, &saved) {
                 log::error!("couldn't save agent tabs to {path:?}: {e}");
@@ -588,11 +658,10 @@ pub fn depth_of(records: &[AgentRecord], r: &AgentRecord) -> u32 {
 }
 
 /// `records` (one project's) in list order: top-level tabs ungrouped above the groups, groups
-/// ordered by their first record's position, each by position; every tab's forks directly
-/// under it ([`parent_of`]), depth first, each family by position. A closed record never orders
-/// a group: it shows in the closed fold, not the group, so a group only it holds is one no row
-/// holds, which [`AgentStore::place`] puts after the others.
-pub fn in_list_order(records: &[AgentRecord]) -> Vec<AgentRecord> {
+/// in `groups`' order (the project's, [`AgentStore::groups`]), each by position; every tab's
+/// forks directly under it ([`parent_of`]), depth first, each family by position. A group
+/// `groups` lacks follows the others, by its first open record's position.
+pub fn in_list_order(records: &[AgentRecord], groups: &[String]) -> Vec<AgentRecord> {
     let parents: Vec<Option<String>> = records.iter().map(|r| parent_of(records, r)).collect();
     let first = |g: &str| {
         records
@@ -601,9 +670,10 @@ pub fn in_list_order(records: &[AgentRecord]) -> Vec<AgentRecord> {
             .map(|r| r.position)
             .min()
     };
+    let rank = |g: &str| groups.iter().position(|x| x == g).unwrap_or(groups.len());
     let key = |&i: &usize| {
         let r = &records[i];
-        let group = r.group.clone().map(|g| (first(&g), g));
+        let group = r.group.clone().map(|g| (rank(&g), first(&g), g));
         (group, r.position)
     };
     let mut roots: Vec<usize> = (0..records.len())
@@ -1159,6 +1229,11 @@ mod tests {
     fn folds_closed_clearing_and_lookups() {
         let mut s = three();
         s.set_folded("p", "g", true);
+        assert!(s.folded("p").is_empty(), "no such group: nothing to fold");
+        let mut held = rec("x", RecordState::Closed, None, Some("claude --resume x"));
+        held.group = Some("g".into());
+        s.upsert(held);
+        s.set_folded("p", "g", true);
         assert_eq!(s.folded("p"), ["g"]);
         s.set_folded("p", "g", false);
         assert!(s.folded("p").is_empty());
@@ -1186,6 +1261,7 @@ mod tests {
             Some("claude --resume l"),
         );
         live.selected = true;
+        live.group = Some("g".into());
         s.upsert(live);
         s.upsert(rec(
             "asleep",
@@ -1226,10 +1302,7 @@ mod tests {
         assert!(!s.close_project("p", 10), "a second end changes nothing");
 
         s.clear_closed("p", None);
-        assert!(
-            s.folded("p").is_empty(),
-            "the last record takes its project's folds"
-        );
+        assert_eq!(s.folded("p"), ["g"], "groups outlive their records");
     }
 
     #[test]
@@ -1237,6 +1310,9 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("agents.json");
         let mut s = AgentStore::load(path.clone());
+        let mut r = rec("a", RecordState::Live, Some("w"), None);
+        r.group = Some("g".into());
+        s.upsert(r);
         s.set_folded("p", "g", true);
         assert_eq!(AgentStore::load(path).folded("p"), ["g"]);
     }
@@ -1250,7 +1326,7 @@ mod tests {
     }
 
     fn order(records: &[AgentRecord]) -> Vec<(String, u32)> {
-        in_list_order(records)
+        in_list_order(records, &[])
             .iter()
             .map(|r| (r.id.clone(), depth_of(records, r)))
             .collect()
@@ -1328,7 +1404,10 @@ mod tests {
     #[test]
     fn a_tampered_lineage_cycle_still_lists_every_record() {
         let recs = [fam("a", 0, &["b"]), fam("b", 1, &["a"]), fam("c", 2, &[])];
-        let mut ids: Vec<String> = in_list_order(&recs).into_iter().map(|r| r.id).collect();
+        let mut ids: Vec<String> = in_list_order(&recs, &[])
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
         ids.sort();
         assert_eq!(ids, ["a", "b", "c"]);
     }
@@ -1396,10 +1475,10 @@ mod tests {
         );
     }
 
-    /// A group only a closed record holds is one no row holds: a tab placed into it lands after
-    /// every other group, and the list shows it there.
+    /// A group only a closed record holds keeps its stored place: a tab placed into it lists
+    /// there, before a group stored after it.
     #[test]
-    fn a_group_only_closed_records_hold_lists_after_the_others() {
+    fn a_group_only_closed_records_hold_keeps_its_place() {
         let mut s = AgentStore::default();
         let mut c = fam("c", 1, &[]);
         c.group = Some("g".into());
@@ -1409,13 +1488,81 @@ mod tests {
         for r in [fam("a", 0, &[]), c, d, fam("b", 3, &[])] {
             s.upsert(r);
         }
+        assert_eq!(s.groups("p"), ["g", "h"]);
         assert!(put(&mut s, "b", Some("g"), None));
-        let shown: Vec<String> = in_list_order(&s.records("p"))
+        let shown: Vec<String> = in_list_order(&s.records("p"), &s.groups("p"))
             .into_iter()
             .filter(|r| r.state != RecordState::Closed)
             .map(|r| r.id)
             .collect();
-        assert_eq!(shown, ["a", "d", "b"]);
+        assert_eq!(shown, ["a", "b", "d"]);
+    }
+
+    #[test]
+    fn empty_group_persists_after_its_last_tab_closes() {
+        let mut s = three();
+        assert!(put(&mut s, "a", Some("g"), None));
+        assert!(s.close_project("p", 9));
+        s.clear_closed("p", None);
+        assert!(s.records("p").is_empty());
+        assert_eq!(s.groups("p"), ["g"]);
+    }
+
+    #[test]
+    fn groups_list_in_stored_order_not_by_member_position() {
+        let mut s = three();
+        assert!(put(&mut s, "a", Some("g"), None));
+        assert!(put(&mut s, "b", Some("h"), None));
+        assert_eq!(s.groups("p"), ["g", "h"]);
+        // h's member now holds the lowest position of the two.
+        let mut b = by(&s, "b");
+        b.position = 0;
+        let mut a = by(&s, "a");
+        a.position = 9;
+        s.upsert(a);
+        s.upsert(b);
+        let listed: Vec<String> = in_list_order(&s.records("p"), &s.groups("p"))
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(listed, ["c", "a", "b"]);
+    }
+
+    #[test]
+    fn remove_group_ungroups_every_record_and_stays_gone() {
+        let mut s = three();
+        assert!(put(&mut s, "a", Some("g"), None));
+        let mut gone = rec("z", RecordState::Closed, None, Some("claude --resume z"));
+        gone.group = Some("g".into());
+        s.upsert(gone);
+        assert!(s.remove_group("p", "g"));
+        assert_eq!((by(&s, "a").group, by(&s, "z").group), (None, None));
+        assert!(s.groups("p").is_empty());
+        s.set_seen("p", "a", "t1");
+        assert!(
+            s.groups("p").is_empty(),
+            "a later save doesn't bring it back"
+        );
+        assert!(!s.remove_group("p", "g"));
+    }
+
+    #[test]
+    fn load_adopts_groups_records_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("agents.json");
+        let mut g = rec("a", RecordState::Live, Some("w"), None);
+        g.group = Some("g".into());
+        let mut h = rec("b", RecordState::Live, Some("v"), None);
+        h.group = Some("h".into());
+        h.position = 1;
+        let json = serde_json::json!({
+            "records": [g, h],
+            "folded": [{ "project": "p", "group": "g" }],
+        });
+        std::fs::write(&path, json.to_string()).unwrap();
+        let s = AgentStore::load(path);
+        assert_eq!(s.groups("p"), ["g", "h"]);
+        assert!(s.folded("p").is_empty());
     }
 
     /// A generated sequence of the list's operations on one project's records, checked against
@@ -1569,7 +1716,7 @@ mod tests {
         fn positions_follow_list_order(s: &AgentStore) {
             let records = s.records("p");
             let open = |r: &AgentRecord| r.state != RecordState::Closed;
-            let listed: Vec<String> = in_list_order(&records)
+            let listed: Vec<String> = in_list_order(&records, &s.groups("p"))
                 .into_iter()
                 .filter(open)
                 .map(|r| r.id)
@@ -1580,7 +1727,7 @@ mod tests {
 
         fn check(s: &AgentStore) {
             let records = s.records("p");
-            let listed = in_list_order(&records);
+            let listed = in_list_order(&records, &s.groups("p"));
             // Every record appears exactly once.
             let mut a: Vec<&str> = listed.iter().map(|r| r.id.as_str()).collect();
             let mut b: Vec<&str> = records.iter().map(|r| r.id.as_str()).collect();
@@ -1671,7 +1818,7 @@ mod tests {
                         r
                     })
                     .collect();
-                let mut ids: Vec<String> = in_list_order(&recs).into_iter().map(|r| r.id).collect();
+                let mut ids: Vec<String> = in_list_order(&recs, &[]).into_iter().map(|r| r.id).collect();
                 ids.sort();
                 let mut want: Vec<String> = recs.iter().map(|r| r.id.clone()).collect();
                 want.sort();

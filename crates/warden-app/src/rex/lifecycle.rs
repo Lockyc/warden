@@ -440,7 +440,8 @@ impl RexHub {
         want: Option<usize>,
         drop: Option<String>,
     ) -> AgentsOpened {
-        renumber(&mut records);
+        let groups = lock(store).groups(project);
+        renumber(&mut records, &groups);
         let shown = settle(&mut records, want, false);
         if let Some(id) = drop {
             records.retain(|r| r.id != id);
@@ -714,11 +715,22 @@ impl RexHub {
                 } else {
                     self.read_windows(server, &s.id)?
                 };
-                let records = agents::reconcile(key, &lock(store).records(key), &windows, true, 0);
+                let (held, groups) = {
+                    let s = lock(store);
+                    (s.records(key), s.groups(key))
+                };
+                let records = agents::reconcile(key, &held, &windows, true, 0);
                 let tab = title(key).unwrap_or_else(|| key.to_owned());
                 let status = |b: &str| self.block_status(b);
                 let interrupt: Option<StatusOf> = interrupts.then_some(&status);
-                plan_records(&tab, &records, interrupt, &mut plan.sleep, &mut agents);
+                plan_records(
+                    &tab,
+                    &records,
+                    &groups,
+                    interrupt,
+                    &mut plan.sleep,
+                    &mut agents,
+                );
             }
         }
         plan.lose = [agents, unowned].concat();
@@ -918,11 +930,12 @@ type StatusOf<'a> = &'a dyn Fn(&str) -> Option<BlockStatus>;
 fn plan_records(
     tab: &str,
     records: &[AgentRecord],
+    groups: &[String],
     interrupt: Option<StatusOf>,
     sleep: &mut Vec<String>,
     lose: &mut Vec<LossItem>,
 ) {
-    for r in agents::in_list_order(records) {
+    for r in agents::in_list_order(records, groups) {
         let name = || format!("{tab} · {}", r.name);
         match (r.state, &r.resume) {
             (RecordState::Live, Some(_)) => {
@@ -982,9 +995,9 @@ fn unconfirmed_since(planned: &SleepPlan, now: SleepPlan) -> Option<SleepPlan> {
     (!now.unconfirmed(&listed).is_empty()).then_some(now)
 }
 
-/// Number `records`' positions in list order ([`agents::in_list_order`]).
-fn renumber(records: &mut [AgentRecord]) {
-    let order = agents::in_list_order(records);
+/// Number `records`' positions in list order ([`agents::in_list_order`]), `groups` the project's.
+fn renumber(records: &mut [AgentRecord], groups: &[String]) {
+    let order = agents::in_list_order(records, groups);
     for r in records.iter_mut() {
         if let Some(p) = order.iter().position(|o| o.id == r.id) {
             r.position = p as u32;
@@ -1258,7 +1271,7 @@ pub(super) fn agent_rows(
     attention: &Attention,
     status: impl Fn(&str) -> Option<BlockStatus>,
 ) -> (Vec<AgentRecord>, Vec<AgentRowDto>, Vec<AgentGroupDto>) {
-    let records = agents::in_list_order(&store.records(tab_id));
+    let records = agents::in_list_order(&store.records(tab_id), &store.groups(tab_id));
     let folded = store.folded(tab_id);
     let mut rows = Vec::new();
     let mut groups: Vec<AgentGroupDto> = Vec::new();
@@ -5288,7 +5301,14 @@ mod tests {
         };
         let (mut sleep, mut lose) = (Vec::new(), Vec::new());
         let interrupt: &dyn Fn(&str) -> Option<BlockStatus> = &status;
-        plan_records("Proj", &records, Some(interrupt), &mut sleep, &mut lose);
+        plan_records(
+            "Proj",
+            &records,
+            &[],
+            Some(interrupt),
+            &mut sleep,
+            &mut lose,
+        );
         assert_eq!(sleep, ["working", "blocked", "done", "quiet"]);
         assert_eq!(
             lose,
@@ -5301,7 +5321,7 @@ mod tests {
         );
 
         let (mut sleep, mut lose) = (Vec::new(), Vec::new());
-        plan_records("Proj", &records, None, &mut sleep, &mut lose);
+        plan_records("Proj", &records, &[], None, &mut sleep, &mut lose);
         assert_eq!(sleep, ["working", "blocked", "done", "quiet"]);
         assert_eq!(
             lose,
