@@ -426,11 +426,16 @@
       .a-gadd:hover { background: #22272e; color: #c3ccd8; }
       .a-group .cc-attention + .a-gadd { margin-left: 0; }
       .a-group .a-count { color: #6b7280; font-weight: 400; }
-      /* The Asleep and Cold Cache headers are a row's height, so they read and click like a tab. */
-      .a-group.apart-head { min-height: calc(var(--agents-row-font) * 2.5 + 8px); box-sizing: border-box;
-        padding: 4px 6px; margin-bottom: 4px; font-size: var(--agents-row-font); border-radius: 5px;
-        background: #1c2128; }
-      .a-group.apart-head:hover { background: #22272e; }
+      /* The Asleep and Cold Cache groups are wells, header and rows in one box, so a state group
+         never reads as a named group (a rule and a rail). */
+      .a-well { margin: 4px 0 8px; padding: 0 3px 3px; border: 1px solid #2a3039; border-radius: 7px;
+        background: #191e25; }
+      .a-well.folded { padding-bottom: 0; }
+      .a-well .a-group.apart-head { padding: 6px 4px 4px; color: #c3ccd8; font-size: 0.85em;
+        letter-spacing: 0.04em; text-transform: uppercase; }
+      .a-well .a-group.apart-head .a-count { margin-left: 2px; }
+      .a-well .a-row.k { --a-pad: 6px; }
+      .a-well .a-row:hover { background: #242a33; }
       /* A named group: its header a rule across the list, its tabs on a rail below it. */
       .a-group.named { padding: 12px 6px 4px; color: #c3ccd8; font-size: 0.85em; letter-spacing: 0.04em;
         text-transform: uppercase; }
@@ -2090,10 +2095,13 @@
         // back to its own place when it wakes or warms.
         const apart = (rows, name, folded) => {
           if (!rows.length) return;
-          list.append(apartHeader(tab, name, rows.length, folded));
+          const well = agentEl("div", "a-well");
+          well.classList.toggle("folded", folded.has(tab));
+          well.append(apartHeader(tab, name, rows.length, folded));
           if (!folded.has(tab)) {
-            rows.forEach((r) => list.append(...agentRow(tab, dto, { ...r, depth: 0, forks: 0, folded: false }, true, true)));
+            rows.forEach((r) => well.append(...agentRow(tab, dto, { ...r, depth: 0, forks: 0, folded: false }, true, true)));
           }
+          list.append(well);
         };
         apart(dto.rows.filter((r) => r.asleepGroup), "Asleep", asleepFolded);
         apart(dto.rows.filter((r) => r.coldGroup), "Cold Cache", coldFolded);
@@ -2558,7 +2566,7 @@
         if (nd) return { newGroup: true, el: nd, cls: "over" };
         const empty = hit.closest(".a-gempty");
         if (empty) return { group: empty.dataset.group, index: 0, el: empty, cls: "over" };
-        if (hit.closest(".a-row[data-apart], .apart-head")) return null;
+        if (hit.closest(".a-well")) return null;
         const row = hit.closest(".a-row");
         if (row) {
           const drawn = [...document.querySelectorAll("#agents-list .a-row:not([data-apart])")];
