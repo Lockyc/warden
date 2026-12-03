@@ -29,8 +29,8 @@ const NO_AGENT: &str = "that agent tab is gone";
 /// One lifecycle step on a pane's agent tabs, by record id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AgentOp {
-    /// A new window typing the tab's `cmd`, selected, last in the ungrouped tabs.
-    New,
+    /// A new window typing the tab's `cmd`, selected, last in the group (ungrouped when `None`).
+    New(Option<String>),
     /// Bring an asleep agent back (selecting a live one).
     Wake(String),
     /// Close the agent's window and keep it asleep, to wake later.
@@ -239,7 +239,7 @@ impl RexHub {
                     }
                 }
             }
-            AgentOp::New => {
+            AgentOp::New(group) => {
                 let made = match &session {
                     Some((_, sid)) => self.inner.new_window_until(
                         server,
@@ -276,6 +276,11 @@ impl RexHub {
                 want = records
                     .iter()
                     .position(|r| r.window_id.as_deref() == Some(made.window_id.as_str()));
+                // Appended last, so last in its group too.
+                let group = group.as_deref().map(str::trim).filter(|g| !g.is_empty());
+                if let (Some(i), Some(g)) = (want, group) {
+                    records[i].group = Some(g.to_owned());
+                }
             }
             AgentOp::Wake(id) | AgentOp::Reopen(Some(id)) => {
                 let i = at(&records, id)?;
@@ -1263,18 +1268,26 @@ fn agent_list_at(
 }
 
 /// Project `tab_id`'s records in list order, a row for each not closed with `amber` its own need
-/// ([`attention::needs_you`]) and its place for [`nest`] still to fill, and the groups holding a
-/// row.
+/// ([`attention::needs_you`]) and its place for [`nest`] still to fill, and every group of the
+/// project's, empty ones too.
 pub(super) fn agent_rows(
     tab_id: &str,
     store: &AgentStore,
     attention: &Attention,
     status: impl Fn(&str) -> Option<BlockStatus>,
 ) -> (Vec<AgentRecord>, Vec<AgentRowDto>, Vec<AgentGroupDto>) {
-    let records = agents::in_list_order(&store.records(tab_id), &store.groups(tab_id));
+    let stored = store.groups(tab_id);
+    let records = agents::in_list_order(&store.records(tab_id), &stored);
     let folded = store.folded(tab_id);
     let mut rows = Vec::new();
-    let mut groups: Vec<AgentGroupDto> = Vec::new();
+    let mut groups: Vec<AgentGroupDto> = stored
+        .into_iter()
+        .map(|name| AgentGroupDto {
+            folded: folded.contains(&name),
+            name,
+            amber: false,
+        })
+        .collect();
     for r in records.iter().filter(|r| r.state != RecordState::Closed) {
         let live = r.state == RecordState::Live;
         let st = r.block_id.as_deref().filter(|_| live).and_then(&status);
@@ -2376,7 +2389,7 @@ fn perform(
     batch: Option<&WakeBatch>,
 ) {
     let Prepared { req, dismissed } = prepared;
-    let focus_main = matches!(op, AgentOp::New);
+    let focus_main = matches!(op, AgentOp::New(_));
     // A batched op's failure reaches the batch, not the error banner.
     let land_on_main = |result: Result<AgentsOpened, String>| {
         let (main, label, pane) = (app.clone(), label.to_owned(), req.pane_key.clone());
@@ -3241,7 +3254,7 @@ mod tests {
                 })
             });
             shown_rx.recv().expect("the close shows");
-            hub.agent_op(&s, &open(None), &AgentOp::New, 8)
+            hub.agent_op(&s, &open(None), &AgentOp::New(None), 8)
                 .expect("new");
             assert!(
                 started.elapsed() < slow / 2,
@@ -3401,7 +3414,7 @@ mod tests {
         ]);
 
         let got = hub
-            .agent_op(&s, &open(None), &AgentOp::New, 7)
+            .agent_op(&s, &open(None), &AgentOp::New(None), 7)
             .expect("new");
         let made = f.requests_for("session.new_window");
         assert_eq!(made.len(), 1);
@@ -3420,6 +3433,53 @@ mod tests {
         assert!(list.rows[..2].iter().all(|r| !r.selected));
         assert_eq!(got.selected.as_deref(), Some(last.id.as_str()));
         assert_eq!(got.agents[2].1.block_id, "block:woke");
+    }
+
+    #[test]
+    fn new_agent_in_a_group_is_last_in_it() {
+        let f = fake(
+            Some("session:old"),
+            vec![("window:1", "block:1", "a"), ("window:2", "block:2", "b")],
+        );
+        let dir = tempfile::tempdir().unwrap();
+        map(&dir.path().join("rex-sessions.json"), "session:old");
+        let (hub, _) = hub(f.endpoint(), &dir);
+        let mut b = record("b", RecordState::Live, Some("window:2"), None);
+        b.group = Some("g".into());
+        let s = store(vec![
+            record("a", RecordState::Live, Some("window:1"), None),
+            b,
+        ]);
+
+        hub.agent_op(&s, &open(None), &AgentOp::New(Some("g".into())), 7)
+            .expect("new");
+        let list = agent_list("t", &s.lock().unwrap(), &Attention::default(), |_| None);
+        let rows: Vec<(&str, Option<&str>, bool)> = list
+            .rows
+            .iter()
+            .map(|r| (r.name.as_str(), r.group.as_deref(), r.selected))
+            .collect();
+        assert_eq!(rows.len(), 3);
+        assert_eq!(rows[0], ("a", None, false));
+        assert_eq!(rows[1], ("b", Some("g"), false));
+        assert_eq!((rows[2].1, rows[2].2), (Some("g"), true));
+    }
+
+    #[test]
+    fn empty_groups_still_list() {
+        let mut gone = record("z", RecordState::Closed, None, Some("claude --resume z"));
+        gone.group = Some("g".into());
+        let s = store(vec![
+            record("a", RecordState::Live, Some("window:1"), None),
+            gone,
+        ]);
+        let list = agent_list("t", &s.lock().unwrap(), &Attention::default(), |_| None);
+        let groups: Vec<(&str, bool, bool)> = list
+            .groups
+            .iter()
+            .map(|g| (g.name.as_str(), g.folded, g.amber))
+            .collect();
+        assert_eq!(groups, [("g", false, false)]);
     }
 
     type Forkable = (
@@ -3637,7 +3697,7 @@ mod tests {
         )]);
 
         let got = hub
-            .agent_op(&s, &open(None), &AgentOp::New, 7)
+            .agent_op(&s, &open(None), &AgentOp::New(None), 7)
             .expect("new");
         assert_eq!(f.requests_for("session.create").len(), 1);
         assert_eq!(state_of(&s, "a").unwrap().state, RecordState::Asleep);

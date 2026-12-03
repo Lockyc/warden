@@ -2097,16 +2097,21 @@ fn agent_seen(window: tauri::WebviewWindow, tab_id: String, record_id: String, a
     }
 }
 
-/// A new agent tab in tab `tab_id`'s main pane, typing the tab's `cmd`, selected.
+/// A new agent tab in tab `tab_id`'s main pane, typing the tab's `cmd`, selected, last in
+/// `group` (absent: ungrouped).
 #[cfg(target_os = "macos")]
 #[tauri::command]
-fn agent_new(window: tauri::WebviewWindow, tab_id: String) -> Result<(), String> {
+fn agent_new(
+    window: tauri::WebviewWindow,
+    tab_id: String,
+    group: Option<String>,
+) -> Result<(), String> {
     use tauri::Manager;
     rex::lifecycle::run(
         window.app_handle(),
         window.label(),
         &tab_id,
-        rex::lifecycle::AgentOp::New,
+        rex::lifecycle::AgentOp::New(group),
     )
 }
 
@@ -2290,6 +2295,20 @@ fn agent_fold(
     rex::lifecycle::edit(window.app_handle(), &tab_id, |s| {
         s.set_folded(&tab_id, &group, folded);
         true
+    })
+}
+
+/// Remove tab `tab_id`'s agent group `group`; its tabs become ungrouped.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn agent_group_remove(
+    window: tauri::WebviewWindow,
+    tab_id: String,
+    group: String,
+) -> Result<(), String> {
+    use tauri::Manager;
+    rex::lifecycle::edit(window.app_handle(), &tab_id, |s| {
+        s.remove_group(&tab_id, &group)
     })
 }
 
@@ -3436,6 +3455,7 @@ fn main() {
             agent_reopen,
             agent_rename,
             agent_group,
+            agent_group_remove,
             agent_reorder,
             agent_fold,
             agent_fold_family,
