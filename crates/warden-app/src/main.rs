@@ -2298,7 +2298,8 @@ fn agent_fold(
     })
 }
 
-/// Remove tab `tab_id`'s agent group `group`; its tabs become ungrouped.
+/// Remove tab `tab_id`'s agent group `group`; its tabs become ungrouped. A group already gone
+/// is done.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 fn agent_group_remove(
@@ -2308,7 +2309,8 @@ fn agent_group_remove(
 ) -> Result<(), String> {
     use tauri::Manager;
     rex::lifecycle::edit(window.app_handle(), &tab_id, |s| {
-        s.remove_group(&tab_id, &group)
+        s.remove_group(&tab_id, &group);
+        true
     })
 }
 

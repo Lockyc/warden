@@ -225,7 +225,11 @@ impl AgentStore {
         {
             r.group = None;
         }
-        self.save();
+        let mut list = in_list_order(&self.records(project), &self.groups(project));
+        for (i, r) in list.iter_mut().enumerate() {
+            r.position = i as u32;
+        }
+        self.set_project(project, list);
         true
     }
 
@@ -1544,6 +1548,20 @@ mod tests {
             "a later save doesn't bring it back"
         );
         assert!(!s.remove_group("p", "g"));
+    }
+
+    #[test]
+    fn removing_a_group_renumbers_in_list_order() {
+        let mut s = three();
+        assert!(put(&mut s, "b", Some("g"), None));
+        assert!(put(&mut s, "c", Some("h"), None));
+        assert!(s.remove_group("p", "h"));
+        let listed: Vec<String> = in_list_order(&s.records("p"), &s.groups("p"))
+            .into_iter()
+            .map(|r| r.id)
+            .collect();
+        assert_eq!(listed, ["a", "c", "b"]);
+        assert_eq!(ids(&s), listed, "positions follow the list");
     }
 
     #[test]

@@ -349,7 +349,11 @@ impl RexHub {
                     id: agents::new_id(),
                     project: project.to_owned(),
                     name,
-                    group: src.group.clone(),
+                    // Its source's group, unless that was removed while the window opened.
+                    group: src
+                        .group
+                        .clone()
+                        .filter(|g| lock(store).groups(project).contains(g)),
                     position: src.position + 1,
                     resume: None,
                     state: RecordState::Live,
@@ -1309,15 +1313,11 @@ pub(super) fn agent_rows(
             }
             _ => (false, None),
         };
-        if let Some(g) = &r.group {
-            match groups.iter_mut().find(|x| x.name == *g) {
-                Some(group) => group.amber |= needs_you,
-                None => groups.push(AgentGroupDto {
-                    name: g.clone(),
-                    folded: folded.contains(g),
-                    amber: needs_you,
-                }),
-            }
+        if let Some(group) = groups
+            .iter_mut()
+            .find(|x| r.group.as_ref() == Some(&x.name))
+        {
+            group.amber |= needs_you;
         }
         let fork_reason = refusal(&AgentOp::Fork(r.id.clone()), std::slice::from_ref(r));
         let st = st.unwrap_or(BlockStatus {
