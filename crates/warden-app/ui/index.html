@@ -431,6 +431,20 @@
         padding: 4px 6px; margin-bottom: 4px; font-size: var(--agents-row-font); border-radius: 5px;
         background: #1c2128; }
       .a-group.apart-head:hover { background: #22272e; }
+      /* A named group: its header a rule across the list, its tabs on a rail below it. */
+      .a-group.named { padding: 12px 6px 4px; color: #c3ccd8; font-size: 0.85em; letter-spacing: 0.04em;
+        text-transform: uppercase; }
+      .a-group.named .a-count { margin-left: 2px; }
+      .a-rule { flex: 1; min-width: 8px; height: 1px; background: #313640; }
+      .a-group.named .a-gadd { margin-left: 0; }
+      .a-group.named .a-more { font-size: var(--agents-row-font); letter-spacing: 0; text-transform: none;
+        font-weight: 400; }
+      .a-group.named .a-more.on { background: #313640; color: #c3ccd8; }
+      .a-group.named + .a-actions { margin-left: 9px; }
+      .a-grows { margin-left: 9px; border-left: 2px solid #313640; padding-left: 2px; }
+      .a-grows .a-row.k { --a-pad: 6px; }
+      .a-gempty { margin-left: 11px; padding: 5px 6px; color: #6b7280; font-size: 0.9em; font-style: italic; }
+      .a-gempty.over { color: #c3ccd8; box-shadow: inset 0 0 0 1px #56b4e9; border-radius: 4px; }
       /* `--a-pad` is the row's left inset, `--a-line` its name line's height: the caret and the
          guides' elbows are placed on that line, not the row's middle. */
       .a-row { --a-pad: 6px; --a-line: 1.4em; position: relative; padding-left: var(--a-pad); }
@@ -553,6 +567,8 @@
       #agents.narrow .a-group { justify-content: center; padding: 6px 4px 2px;
         border-top: 1px solid #313640; margin: 4px 4px 0; }
       #agents.narrow .a-group .cc-attention { margin: 0; }
+      #agents.narrow :is(.a-group .a-count, .a-rule, .a-group .a-gadd, .a-group .a-more, .a-gempty) { display: none; }
+      #agents.narrow .a-grows { margin: 0; border: 0; padding: 0; }
       /* One mark per row — attention when set, else the session dot — and no confirm in the rail. */
       #agents.narrow .cc-attention + .cc-presence { display: none; }
       #agents.narrow .cc-presence { pointer-events: none; }
@@ -1564,8 +1580,8 @@
       // window holding the tab), so it is kept for this window's own agent tabs, not `forMe`-filtered.
       const agentLists = new Map();
       // The list's own UI state, for one tab: whose actions are open under its row, which row is
-      // being renamed, which row is naming a new group.
-      const agentUi = { tab: null, open: null, renaming: null, newGroupFor: null };
+      // being renamed, which row is naming a new group, which group's actions are open.
+      const agentUi = { tab: null, open: null, renaming: null, newGroupFor: null, groupOpen: null };
       // A row's dots and its ☠ Close / ⏻ Sleep confirm: chrome-core's, so they read as a project
       // row's do. It holds which row is armed.
       const agentControls = new ChromeRowControls({
@@ -2055,13 +2071,14 @@
         add.disabled = !!noNew;
         add.title = noNew || add.dataset.title;
         if (agentUi.tab !== tab) {
-          Object.assign(agentUi, { tab, open: null, renaming: null, newGroupFor: null });
+          Object.assign(agentUi, { tab, open: null, renaming: null, newGroupFor: null, groupOpen: null });
           agentControls.disarm();
         }
         const ids = new Set(dto.rows.map((r) => r.id));
         for (const k of ["open", "renaming", "newGroupFor"]) {
           if (agentUi[k] !== null && !ids.has(agentUi[k])) agentUi[k] = null;
         }
+        if (!dto.groups.some((g) => g.name === agentUi.groupOpen)) agentUi.groupOpen = null;
         // The armed agent went (closed elsewhere, or by its own exit): nothing left to confirm.
         if (agentControls.armed !== null && !ids.has(agentControls.armed)) agentControls.disarm();
         // Asleep rows with nothing awake under them sit in the Asleep group at the top, flat, and
@@ -2087,8 +2104,18 @@
           dto.rows.filter((r) => !r.group && inPlace(r)).forEach((r) => list.append(...agentRow(tab, dto, r, false)));
           dto.groups.forEach((g) => {
             const members = dto.rows.filter((r) => r.group === g.name && inPlace(r));
-            list.append(groupHeader(tab, g));
-            if (!g.folded) members.forEach((r) => list.append(...agentRow(tab, dto, r, true)));
+            const n = dto.rows.filter((r) => r.group === g.name && !agentApart(r)).length;
+            list.append(groupHeader(tab, g, n));
+            if (agentUi.groupOpen === g.name) list.append(groupActions(tab, g));
+            if (g.folded) return;
+            const body = agentEl("div", "a-grows");
+            if (members.length) members.forEach((r) => body.append(...agentRow(tab, dto, r, true)));
+            else {
+              const empty = agentEl("div", "a-gempty", "No tabs — drag one here or press +");
+              empty.dataset.group = g.name;
+              body.append(empty);
+            }
+            list.append(body);
           });
         }
         if (!dto.rows.length) list.append(agentEl("div", "a-empty", "No agent tabs"));
@@ -2317,17 +2344,53 @@
         h.append(add);
         return h;
       }
-      function groupHeader(tab, g) {
-        const h = agentEl("div", "a-group");
+      // A named group's header (`n` its tabs drawn in it): the fold, the count, a rule, `+` (a new
+      // agent tab in the group) and ⋯ (its actions, as is a right-click).
+      function groupHeader(tab, g, n) {
+        const h = agentEl("div", "a-group named");
         h.classList.toggle("folded", g.folded);
         h.classList.toggle("amber", g.folded && g.amber);
         h.dataset.group = g.name;
         h.title = g.name;
-        h.append(agentCaret(!g.folded), agentEl("span", "a-gname", g.name));
+        h.append(agentCaret(!g.folded), agentEl("span", "a-gname", g.name),
+          agentEl("span", "a-count", String(n)), agentEl("span", "a-rule"));
         if (g.folded && g.amber) h.append(agentControls.attention(true));
-        h.addEventListener("click", () =>
-          agentCall("agent_fold", { tabId: tab, group: g.name, folded: !g.folded }));
+        const add = agentButton("", () => agentCall("agent_new", { tabId: tab, group: g.name }), "a-gadd");
+        add.append(agentIcon("add"));
+        add.title = "New agent tab in " + g.name;
+        add.setAttribute("aria-label", add.title);
+        const more = agentButton("⋯", () => toggleGroupActions(g.name), "a-more");
+        more.classList.toggle("on", agentUi.groupOpen === g.name);
+        more.title = "Remove group";
+        h.append(add, more);
+        h.addEventListener("click", (e) => {
+          if (e.target.closest("button")) return;
+          agentCall("agent_fold", { tabId: tab, group: g.name, folded: !g.folded });
+        });
+        h.addEventListener("contextmenu", (e) => {
+          e.preventDefault();
+          toggleGroupActions(g.name);
+        });
         return h;
+      }
+      function toggleGroupActions(name) {
+        agentUi.groupOpen = agentUi.groupOpen === name ? null : name;
+        renderAgents();
+      }
+      // A named group's actions, expanded in place under its header.
+      function groupActions(tab, g) {
+        const box = agentEl("div", "a-actions");
+        box.addEventListener("mousedown", (e) => e.stopPropagation());
+        const held = agentLists.get(tab).rows.filter((r) => r.group === g.name).length;
+        const btns = agentEl("div", "a-btns");
+        const remove = agentButton("Remove group", () => {
+          agentUi.groupOpen = null;
+          agentCall("agent_group_remove", { tabId: tab, group: g.name });
+        });
+        btns.append(remove);
+        box.append(btns);
+        if (held) box.append(agentEl("div", "a-reason", `Its ${held === 1 ? "tab becomes" : held + " tabs become"} ungrouped`));
+        return box;
       }
 
       // The Closed fold: newest first, each with Reopen and ✕ (forget it), and Clear for all.
@@ -2435,12 +2498,14 @@
       }
       // Where a drop at (x, y) lands: a row's upper/lower half → before/after it in its group; a
       // group header's lower half → that group's top (its end when folded), its upper half → the
-      // end of the section above it.
+      // end of the section above it; an empty group's slot → that group.
       function dropAt(x, y) {
         const hit = document.elementFromPoint(x, y);
         if (!hit || !hit.closest("#agents-list")) return null;
         const nd = hit.closest(".a-newdrop");
         if (nd) return { newGroup: true, el: nd, cls: "over" };
+        const empty = hit.closest(".a-gempty");
+        if (empty) return { group: empty.dataset.group, index: 0, el: empty, cls: "over" };
         if (hit.closest(".a-row[data-apart], .apart-head")) return null;
         const row = hit.closest(".a-row");
         if (row) {
