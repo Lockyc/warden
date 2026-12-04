@@ -428,14 +428,16 @@
       .a-group .a-count { color: #6b7280; font-weight: 400; }
       /* The Asleep and Cold Cache groups are wells, header and rows in one box, so a state group
          never reads as a named group (a rule and a rail). */
-      .a-well { margin: 4px 0 8px; padding: 0 3px 3px; border: 1px solid #2a3039; border-radius: 7px;
-        background: #191e25; }
+      .a-well { margin: 6px 0 10px; padding: 0 4px 4px; border: 1px solid #3d4552; border-radius: 7px;
+        background: #1f252e; }
       .a-well.folded { padding-bottom: 0; }
-      .a-well .a-group.apart-head { padding: 6px 4px 4px; color: #c3ccd8; font-size: 0.85em;
-        letter-spacing: 0.04em; text-transform: uppercase; }
+      .a-well .a-group.apart-head { margin: 0 -4px 4px; padding: 6px 8px 5px; color: #dde3ea;
+        font-size: 0.85em; letter-spacing: 0.04em; text-transform: uppercase; background: #272e38;
+        border-bottom: 1px solid #3d4552; border-radius: 6px 6px 0 0; }
+      .a-well.folded .a-group.apart-head { margin-bottom: 0; border-bottom: 0; border-radius: 6px; }
       .a-well .a-group.apart-head .a-count { margin-left: 2px; }
       .a-well .a-row.k { --a-pad: 6px; }
-      .a-well .a-row:not(.sel):hover { background: #242a33; }
+      .a-well .a-row:not(.sel):hover { background: #2a313b; }
       /* A named group: its header a rule across the list, its tabs on a rail below it. */
       .a-group.named { padding: 12px 6px 4px; color: #c3ccd8; font-size: 0.85em; letter-spacing: 0.04em;
         text-transform: uppercase; }
@@ -578,6 +580,7 @@
       #agents.narrow .a-group .cc-attention { margin: 0; }
       #agents.narrow :is(.a-group .a-count, .a-rule, .a-group .a-gadd, .a-group .a-more, .a-gempty) { display: none; }
       #agents.narrow .a-grows, #agents.narrow .a-well { margin: 0; border: 0; padding: 0; background: none; }
+      #agents.narrow .a-well .a-group.apart-head { background: none; border-bottom: 0; border-radius: 0; }
       /* One mark per row — attention when set, else the session dot — and no confirm in the rail. */
       #agents.narrow .cc-attention + .cc-presence { display: none; }
       #agents.narrow .cc-presence { pointer-events: none; }
