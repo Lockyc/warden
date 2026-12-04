@@ -934,8 +934,8 @@ type StatusOf<'a> = &'a dyn Fn(&str) -> Option<BlockStatus>;
 
 /// What sleeping tab `tab`'s `records` does, in list order: each live resumable one sleeps (its
 /// id onto `sleep`) and each live unresumable one is lost ([`LossKind::Agent`] onto `lose`). With
-/// `interrupt` (a block's status, for an update), a sleeping one whose block is working or blocked
-/// is also named, as [`LossKind::Interrupted`].
+/// `interrupt` (a block's status, for an update), a sleeping one whose block is working, blocked
+/// or running background work is also named, as [`LossKind::Interrupted`].
 fn plan_records(
     tab: &str,
     records: &[AgentRecord],
@@ -951,7 +951,10 @@ fn plan_records(
                 let mid_turn = interrupt
                     .zip(r.block_id.as_deref())
                     .and_then(|(status, b)| status(b))
-                    .is_some_and(|s| matches!(s.state, AgentState::Working | AgentState::Blocked));
+                    .is_some_and(|s| {
+                        matches!(s.state, AgentState::Working | AgentState::Blocked)
+                            || s.background.is_some()
+                    });
                 if mid_turn {
                     lose.push(LossItem {
                         kind: LossKind::Interrupted,
@@ -4581,6 +4584,45 @@ mod tests {
         assert!(!hub.inner.lock().stopping.contains("local"));
         assert_eq!(state_of(&s, "a").unwrap().state, RecordState::Asleep);
         assert_eq!(update_starts(), 0, "nothing starts over the old server");
+    }
+
+    #[test]
+    fn update_server_names_an_idle_agent_with_background_work_as_interrupted() {
+        use super::{LossItem, LossKind};
+        let (f, _dir, hub, s) = updatable(restarting_autostart, true);
+        for (id, record) in [
+            (
+                "",
+                json!({"state": "working", "updated_at": "2026-10-28T00:00:02Z"}),
+            ),
+            (
+                "warden/background",
+                json!({"state": "idle", "msg": "1 shell", "updated_at": "2026-10-28T00:00:02Z"}),
+            ),
+        ] {
+            f.push_block_event(
+                "session:old",
+                "block:1",
+                "program_status_changed",
+                json!({"id": id, "record": record, "reason": "report"}),
+            );
+        }
+        eventually("idle with background work", || {
+            hub.block_status("block:1")
+                .is_some_and(|b| b.background.is_some())
+        });
+        assert_eq!(
+            hub.block_status("block:1").map(|b| b.state),
+            Some(crate::rex::windows::AgentState::Idle)
+        );
+        let plan = hub.plan_server_update(&s, "local", &title).expect("plan");
+        assert_eq!(
+            plan.lose,
+            vec![LossItem {
+                kind: LossKind::Interrupted,
+                name: "Proj · a".into(),
+            }]
+        );
     }
 
     #[test]

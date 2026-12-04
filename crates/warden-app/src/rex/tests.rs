@@ -1762,7 +1762,7 @@ fn summary_pulled_on_attach() {
 }
 
 #[test]
-fn background_turn_without_needs_reads_working() {
+fn background_turn_without_needs_reads_idle() {
     let (fake, _) = windowed(&[("window:1", "main", "block:new")]);
     fake.on(PROGRAM_STATUS, |_, _| {
         Reply::ok(json!({"records": [
@@ -1781,10 +1781,11 @@ fn background_turn_without_needs_reads_working() {
         hub.block_status("block:new")
             .is_some_and(|s| s.background.is_some())
     });
-    // A status message ending a turn while its subagents run asks nothing of you.
+    // A status message ending a turn while its subagents run: the turn is over, and it asks
+    // nothing of you.
     assert_eq!(
         hub.block_status("block:new").map(|s| s.state),
-        Some(AgentState::Working)
+        Some(AgentState::Idle)
     );
 }
 
