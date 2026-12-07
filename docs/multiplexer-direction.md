@@ -1044,6 +1044,7 @@ than re-deriving the state from the web.
       3.7 ms.
 
     There's no new security advisory, no tag after `vt-1.0.2` and no app release after v1.4.0.
+    warden revendored both libraries to main `e92100b` the same day.
   - Nothing new on OSC 7501 or 7577 from tmux (3.8 is the latest tag; #5713 stays closed), Claude
     Code (2.1.337) or Codex (`0.176.0-alpha.32`).
 
