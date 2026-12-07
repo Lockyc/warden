@@ -1006,6 +1006,46 @@ than re-deriving the state from the web.
     "overnight update kills all rex sessions" (macOS, active) matches.
   - **Bearing on warden:** Tab ▸ Update Rex Server owns server updates, and both auto-restarts are
     off on this machine ([`rex.md`](rex.md)).
+- **2026-12-07**: Rex 1.0 is public, and the resume unlock's gate is met on this Mac.
+  - **Rex is available to everyone** (devlog *Rex is now available to everyone*, Alasdair Monk,
+    12-03; Hashimoto on X the same day; HN 1,105 points). The waitlist is gone, with no invite or
+    account. Server & CLI `1.0.0` and `1.0.1` shipped 12-03, the Mac app `1.0.0-preview.3` and iOS
+    `1.0.0` the same day, and both the app and the server gained a Stable update channel. About
+    140,000 people were invited during the beta. Shipping now: the Mac app, iOS and iPad, and
+    servers for Linux, Windows and FreeBSD. The Windows client is in alpha, with a public release
+    expected early 2027. A native Linux client is the new-year focus, and a roadmap is promised for
+    then. The pricing line holds: free for good, no account, self-hostable, and no telemetry at
+    all. The server `1.0.x` notes are Lua 5.1 conformance fixes. Nothing changes the wire protocol,
+    the data stream or the event shapes. There's still no public code, protocol spec or license
+    (the GitHub org holds only the Sparkle fork). The docs have 38 pages, and the attach search
+    finds only `session.attach`, already known.
+  - **This Mac's Rex server keeps `CLAUDE_CONFIG_DIR` on resume.** `rex whoami --json` reports
+    `0.1.0-preview.27` at API revision 31 (the 12-03 auto-restart moved it there), and server
+    `preview.27` is the release whose built-in claude rule keeps `CLAUDE_CONFIG_DIR`. That was the
+    gate on reading `program_resume_records` ([`FOLLOWUPS.md`](FOLLOWUPS.md)). The macOS report
+    asking for it is still marked active in the Discord.
+  - **Since 1.0:** Server `1.0.2-preview.1` (12-04) adds `rex send --submit` (paste plus Enter as
+    one input), a `format` that returns only part of the terminal, and an undo-close time limit
+    each app chooses (up to 10 minutes). Mac `1.0.1-preview.1` (12-05) adds Open at login and a
+    setting that keeps a session after its last tab closes. warden calls none of these.
+    `rex-client` says hello at `API_REVISION` 14, which the compatibility layer still covers.
+  - **On X:** Hashimoto (12-02) counts over 100,000 daily active testers. He calls Herdr a partner
+    rather than a rival (12-03). Alasdair Monk and Jack Pearkes wrote about the launch site and the
+    beta users. No video since 11-16.
+  - **Ghostty:** main is 95 commits past warden's `1d15433`. `ghostty.h` and the snapshot code are
+    unchanged. `App.zig` dropped its unused app mailbox messages, so `ghostty_app_tick` no longer
+    passes the runtime inward, and the C signature is the same. Fixes that reach warden:
+    - #15444: a panic when widening joins rows from two pages into one row that needs more grapheme
+      memory than either page has. warden reflows on every window resize.
+    - #15477: a chunked Kitty image that never finishes held up to 400 MiB per screen, whatever the
+      storage limit.
+    - #15479: `clear` and ⌘K no longer push the screen into scrollback.
+    - #15400: a key press no longer draws a stale frame. Median key-to-echo fell from 12.8 ms to
+      3.7 ms.
+
+    There's no new security advisory, no tag after `vt-1.0.2` and no app release after v1.4.0.
+  - Nothing new on OSC 7501 or 7577 from tmux (3.8 is the latest tag; #5713 stays closed), Claude
+    Code (2.1.337) or Codex (`0.176.0-alpha.32`).
 
 ## What this changes here
 
@@ -1068,7 +1108,6 @@ included. warden speaks the control protocol itself; the `rex` CLI isn't on its 
 one block. Rex restores sessions across its own restart and resumes programs that report through
 OSC 7577 (ledger, 2026-11-28), but warden keeps its own resume record (its hook's report plus
 `agents::RESUME_SHAPES`), so an agent's conversation survives through warden's agent tab list
-(sleep/wake, conversation resume). Reading Rex's `program_resume_records` instead waits on the
-Mac app embedding a server that keeps `CLAUDE_CONFIG_DIR` (ledger, 2026-12-02;
-[`FOLLOWUPS.md`](FOLLOWUPS.md)).
+(sleep/wake, conversation resume). Reading Rex's `program_resume_records` instead is unblocked:
+this Mac's server keeps `CLAUDE_CONFIG_DIR` (ledger, 2026-12-07; [`FOLLOWUPS.md`](FOLLOWUPS.md)).
 
