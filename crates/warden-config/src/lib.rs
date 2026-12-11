@@ -5,7 +5,6 @@ pub mod model;
 pub mod raw;
 pub mod reconcile;
 pub mod resolve;
-pub mod watch;
 
 // House-style formatter + colour parsing, plus `write_default_config` (the shared home
 // surface's "Create a starter config" path — see main.rs's `shell_home_create_config`), are
@@ -26,11 +25,10 @@ pub use config_core::{
     toggle_tab_digit_keys, toml_edit, tree_path, write_default_config, Colour, ColourError,
     Density, DiscoveredProject, RootDir, SeedError, TabDigitKeys, Warning, DEFAULT_ROOT_DEPTH,
 };
-pub use load::{config_path, load, load_with, login_shell, LoadError, Loaded};
+pub use load::{config_path, load, load_src, load_with, login_shell, LoadError, Loaded};
 pub use model::{Config, Root, RootTab, Split, SplitSide, StackPane, Tab, Window};
 pub use reconcile::{reconcile, Reconciliation, SpecChange, TabMeta, TerminalSpec, WindowUpdate};
 pub use resolve::{apply_resume, normalize_dir_key, ResolveError};
-pub use watch::Watcher;
 
 #[cfg(test)]
 mod root_reexport_tests {
@@ -39,6 +37,6 @@ mod root_reexport_tests {
     #[test]
     fn root_reexports_resolve() {
         #[allow(unused_imports)]
-        use crate::{Colour, ResolveError, Watcher};
+        use crate::{load_src, Colour, ResolveError};
     }
 }

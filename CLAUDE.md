@@ -67,7 +67,6 @@ resolve.rs   validate + fill defaults + expand ~ → (Config, Vec<Warning>); Res
 model.rs     resolved types: Config / Window / Tab / Warning
 reconcile.rs reconcile(old, new) → Reconciliation (open/close windows; per-window colour, tab add/remove/reorder, set_meta relabel, respawn_tabs, split_tabs/unsplit_tabs)
 load.rs      load(path); config_path() (WARDEN_CONFIG else ~/.config/warden/config.toml); LoadError
-watch.rs     Watcher — parent-dir notify watcher; fires load() on change
 bin/warden.rs  `warden validate` (warden's schema) + `warden fmt` (delegates to config-core's shared fmt_cli)
 ```
 
@@ -131,7 +130,6 @@ Formatting and colour live in config-core, re-exported at the crate root (`forma
 - **Every load failure routes through `WindowSet::set_load_error`** — never a direct `show_home`/`close_home` or a bespoke error window (`main.rs`).
 - **Never call a `WindowSet` method that re-enters `WardenHost` while holding `ManagerState`** (`materialize`, `apply`, `open_or_focus`, `rename`, `delete`) — the host takes that non-reentrant lock (`main.rs::materialize_effective`, `redock`). Lookups and `set_detached_count` are fine under it.
 - **Format-on-save rewrites only on the clean-parse branch and only if bytes differ**, atomically; formatting stays idempotent so warden's own write settles after one retrigger (reload hook + config-core `format_file`).
-- **The watcher matches the config by file name and fires on any event** (`warden-config/src/watch.rs`) — don't restore full-path equality or add an `event.kind` filter.
 - **`rescan_root` diffs a fresh scan against `last_good`** (what's on screen), not two scans (`main.rs::rescan_root`).
 - **Window bounds restore is the geometry plugin's own `on_window_ready` hook** — add no manual trigger (FOOTGUN in `manager.rs::build_window`).
 - **A surface that fails to spawn degrades to a cold tab — never `.expect()`/`unwrap()`**; errors ride the init snapshot or `warden:error` (`registry.rs` `add`/`ensure_spawned`/`activate`).
@@ -154,5 +152,5 @@ warden, [curator](https://github.com/Lockyc/curator) (browser keeper-tabs) and [
 **[shell-core](https://github.com/Lockyc/shell-core) is the byte-identical Tauri sliver** — release scripts (`materialize_scripts` → git-ignored `scripts/*.sh`, configured by the tracked `scripts/tooling.env`), the build stamp (`build_stamp()` → `BUILD_GIT_SHA`/`BUILD_DATE` in About), the menu spine and tab nav, the home surface, the detach window shell, and plugin registration incl. geometry persistence (`register_plugins(builder, Some(&config_path), &[])`). Its `build.rs` build-dep is `default-features = false` so it stays tauri-free; the normal dep enables `runtime`.
 
 - **shell-core never touches config-core** — the home surface's "Create a starter config" is warden's own `shell_home_create_config`, calling `config_core::write_default_config` with `src/default-config.toml`.
-- **Stays warden's own:** IPC fan-out (`emit_to` + `forMe()`), the config watcher (parses inside, drives root scans; curator/lector share `shell_core::watch`), and the warden-only Tab items. No chrome-caller command gate — warden's surfaces are native views with no webview to spoof a call.
+- **Stays warden's own:** IPC fan-out (`emit_to` + `forMe()`) and the warden-only Tab items. Hot-reload is `shell_core::watch::watch_config`, armed in `main.rs`'s setup with warden's `load_src`. No chrome-caller command gate — warden's surfaces are native views with no webview to spoof a call.
 - **`warden://open?window=<title>`** (`Info.plist` `CFBundleURLTypes` → `RunEvent::Opened` → shell-core's `open_request` → `main.rs::open_or_focus_window`, the one open-by-label path).

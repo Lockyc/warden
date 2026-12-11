@@ -246,7 +246,7 @@ fn pane_sizes(sizes: &[f64]) -> Vec<f64> {
 fn raw_window<'a>(raw: &'a RawConfig, window: &str) -> Result<&'a RawWindow, String> {
     raw.windows
         .iter()
-        .find(|w| w.title.trim() == window.trim())
+        .find(|w| shell_core::windows::plan::title_matches(&w.title, window))
         .ok_or_else(|| format!("window {window:?} not in the config"))
 }
 

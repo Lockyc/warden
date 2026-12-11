@@ -7,7 +7,6 @@ edition = "2021"
 serde = { version = "1", features = ["derive"] }
 toml = "0.8"
 thiserror = "2"
-notify = "8"
 dirs = "7"
 # Shared house-style TOML formatter + colour parsing (formerly warden's own fmt.rs/colour.rs),
 # now lifted into config-core and shared with curator and lector. Git dep so the build needs
@@ -15,7 +14,7 @@ dirs = "7"
 # is warden's source of truth for format-on-save, so a HEAD bump must be deliberate, not
 # floated by `cargo update`.
 config-core = { git = "https://github.com/Lockyc/config-core", rev = "8a7ce6e296d3a2fb339981814228dc4346947437" }
-# Used by load.rs / watch.rs tests for temp config dirs.
+# Used by load.rs tests for temp config dirs.
 tempfile = "3"
 
 [[bin]]

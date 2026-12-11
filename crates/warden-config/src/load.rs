@@ -55,10 +55,15 @@ pub fn load(path: &Path) -> Result<Loaded, LoadError> {
 
 /// Read + parse + resolve, defaulting an unset `shell` to `default_shell` (the caller's
 /// detected login shell) and resolving a relative `dir` against `path`'s directory. This is the
-/// path the app and the watcher use so hot-reload keeps the same defaults as the initial load.
+/// path the app's initial load takes; hot-reload takes [`load_src`] on the same defaults.
 pub fn load_with(path: &Path, default_shell: &str) -> Result<Loaded, LoadError> {
-    let text = std::fs::read_to_string(path)?;
-    let raw = parse(&text)?;
+    load_src(path, &std::fs::read_to_string(path)?, default_shell)
+}
+
+/// [`load_with`] on `src`, the file's contents already read (shell-core's config watcher hands
+/// them over), resolving a relative `dir` against `path`'s directory.
+pub fn load_src(path: &Path, src: &str, default_shell: &str) -> Result<Loaded, LoadError> {
+    let raw = parse(src)?;
     let base = path.parent().unwrap_or(Path::new(""));
     let (config, warnings) = resolve_with(raw, default_shell, base)?;
     Ok(Loaded { config, warnings })

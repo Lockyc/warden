@@ -246,11 +246,9 @@ pub fn return_target(origin: &PopOrigin, open: &[(&str, &str)]) -> ReturnTarget 
     }
 }
 
-/// Whether two window titles name the same window: equal once trimmed, as `spec_for` and
-/// `retitle` match them. The one rule every pop-out origin lookup uses.
-fn same_title(a: &str, b: &str) -> bool {
-    a.trim() == b.trim()
-}
+/// Whether two window titles name the same window: shell-core's one rule, every pop-out origin
+/// lookup, `spec_for` and `retitle` included.
+use shell_core::windows::plan::title_matches as same_title;
 
 /// Whether a pop-out has nothing left to show: its one tab is no longer up — no live surface, and
 /// not an agent pane open on sleeping agents, which stays so they can be woken from its list. Its
@@ -832,7 +830,7 @@ impl WindowManager {
             .last_good
             .windows
             .iter()
-            .position(|w| w.title.trim() == old.trim())
+            .position(|w| same_title(&w.title, old))
         else {
             return;
         };

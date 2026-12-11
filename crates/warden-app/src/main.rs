@@ -693,12 +693,6 @@ impl ManagerState {
     }
 }
 
-/// Holds the config-file watcher for the app's lifetime. The watcher stops
-/// firing the moment it is dropped, so it must live in managed state rather
-/// than as a local in `setup`. [seam: manager only]
-#[cfg(target_os = "macos")]
-struct WatcherState(#[allow(dead_code)] warden_config::Watcher);
-
 /// Build and install the app menu: shell-core's App, Edit, Tab, Config and Window submenus, with
 /// warden's own items as the Tab submenu's groups (Split; the session items; the agent and server
 /// items) and Reopen Last Closed (⌘⇧T) spliced into the Window submenu. `mode` picks the digit
@@ -3631,21 +3625,36 @@ fn main() {
                 // the kept windows' tab ops. The notify callback runs on a background thread, but
                 // every Tauri/AppKit/registry touch is main-thread only — hop via
                 // run_on_main_thread before doing any of it.
+                // shell-core's watcher settles an in-place save, follows a symlinked config and
+                // hands over the source only when it changed; a watch that can't start is traced.
                 let cfg_path = warden_config::config_path();
-                // Watcher::with_default requires the config's parent dir to already exist.
-                if let Some(parent) = cfg_path.parent() {
-                    let _ = std::fs::create_dir_all(parent);
-                }
                 let wh = app.handle().clone();
-                // The formatter's copy of the path (cfg_path is moved into the watcher).
-                let fmt_path = cfg_path.clone();
-                // Inject the login shell so hot-reload uses the same default as the initial load.
-                let watcher = warden_config::Watcher::with_default(
-                    cfg_path,
-                    warden_config::login_shell(),
-                    move |res| {
+                let watch_path = cfg_path.clone();
+                // The login shell, so hot-reload uses the same default as the initial load.
+                let shell = warden_config::login_shell();
+                shell_core::watch::watch_config(cfg_path, move |src| {
+                    let res = warden_config::load_src(&watch_path, src, &shell);
+                    // Opt-in tidy, on a clean parse only: rewrite the file formatted, here on the
+                    // watcher's thread, and hand the written bytes back so the watcher swallows
+                    // the echo of warden's own write.
+                    let wrote = match &res {
+                        Ok(loaded) if loaded.config.format_on_save => {
+                            match warden_config::format_file(&watch_path) {
+                                Ok(true) => std::fs::read_to_string(&watch_path).ok(),
+                                Ok(false) => None,
+                                Err(e) => {
+                                    log::warn!(
+                                        "format_on_save couldn't rewrite {}: {e}",
+                                        watch_path.display()
+                                    );
+                                    None
+                                }
+                            }
+                        }
+                        _ => None,
+                    };
+                    {
                         let wh = wh.clone();
-                        let fmt_path = fmt_path.clone();
                         let _ = wh.clone().run_on_main_thread(move || {
                             use tauri::{Emitter, Manager};
                             match res {
@@ -3747,12 +3756,6 @@ fn main() {
                                         drop(m);
                                         rex::lifecycle::watch_projects(&wh);
                                     }
-                                    // Opt-in tidy: rewrite the file formatted. Diff-guarded in
-                                    // format_file, so warden's own write doesn't loop the watcher.
-                                    // Only runs on a clean parse (this branch).
-                                    if loaded.config.format_on_save {
-                                        let _ = warden_config::format_file(&fmt_path);
-                                    }
                                     // Rebuild the global app menu: the digit-keys mode and/or the
                                     // window set may have changed.
                                     let _ = rebuild_menu(&wh);
@@ -3779,18 +3782,9 @@ fn main() {
                                 }
                             }
                         });
-                    },
-                );
-                // Keep the watcher alive for the app's lifetime. Log a failure so a
-                // dead watcher (no hot-reload) is distinguishable from a working one.
-                match watcher {
-                    Ok(w) => {
-                        app.manage(WatcherState(w));
                     }
-                    Err(e) => {
-                        log::error!("failed to start config watcher (no hot-reload): {e}");
-                    }
-                }
+                    wrote
+                });
 
                 let held = app
                     .state::<EarlyOpens>()
