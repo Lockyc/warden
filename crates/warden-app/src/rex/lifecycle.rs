@@ -1336,6 +1336,7 @@ pub(super) fn agent_rows(
             needs: None,
             background: None,
             cache: None,
+            prompt: None,
             at: None,
         });
         rows.push(AgentRowDto {
@@ -2673,6 +2674,7 @@ fn attend(app: &AppHandle, block_id: &str) {
     };
     let status = hub.block_status(block_id);
     let state = status.as_ref().map_or(AgentState::Idle, |s| s.state);
+    let prompt = status.as_ref().and_then(|s| s.prompt.as_deref());
     let record = {
         let s = lock(&store);
         s.project_of_block(block_id).and_then(|p| {
@@ -2685,13 +2687,13 @@ fn attend(app: &AppHandle, block_id: &str) {
         let mut a = lock(&attention);
         match status {
             Some(_) => {
-                a.observe(block_id, state);
+                a.observe(block_id, state, prompt);
             }
             None => a.forget(block_id),
         }
         return;
     };
-    let raise = lock(&attention).observe(block_id, state);
+    let raise = lock(&attention).observe(block_id, state, prompt);
     let visible = raise
         && visible_agents(app)
             .iter()
@@ -3792,6 +3794,7 @@ mod tests {
                 needs: Some("Pick a or b".into()),
                 background: None,
                 cache: None,
+                prompt: None,
                 at: None,
             }),
             "block:2" => Some(BlockStatus {
@@ -3807,6 +3810,7 @@ mod tests {
                 needs: None,
                 background: None,
                 cache: None,
+                prompt: None,
                 at: None,
             }),
             _ => None,
@@ -3914,6 +3918,7 @@ mod tests {
                     needs: Some("Pick a or b".into()),
                     background: Some("2 shells".into()),
                     cache: Some("1794445729".into()),
+                    prompt: None,
                     at: None,
                 })
             };
@@ -3954,6 +3959,7 @@ mod tests {
                     needs: None,
                     background: None,
                     cache: None,
+                    prompt: None,
                     at: None,
                 })
             };
@@ -3984,6 +3990,7 @@ mod tests {
                 needs: None,
                 background: None,
                 cache: None,
+                prompt: None,
                 at: Some(at.into()),
             })
         }
@@ -5205,6 +5212,7 @@ mod tests {
                 needs: None,
                 background: None,
                 cache: None,
+                prompt: None,
             })
         };
         let l = agent_list("t", &s.lock().unwrap(), &Attention::default(), status);
@@ -5293,6 +5301,7 @@ mod tests {
                 needs: None,
                 background: None,
                 cache: cache.map(Into::into),
+                prompt: None,
                 at: None,
             })
         };
@@ -5423,6 +5432,7 @@ mod tests {
             needs: None,
             background: None,
             cache: None,
+            prompt: None,
             at: None,
         }
     }

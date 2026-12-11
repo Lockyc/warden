@@ -105,8 +105,10 @@ const NEEDS: &str = "warden/needs";
 const BACKGROUND: &str = "warden/background";
 /// When the conversation's prompt cache goes cold, in epoch seconds.
 const CACHE: &str = "warden/cache";
-const TEXTS: [&str; 8] = [
-    ASKED, ANSWERED, SAID, TOPIC, STORY, NEEDS, BACKGROUND, CACHE,
+/// The id of the user's own last prompt, which a turn woken by a subagent or a task carries on.
+const PROMPT: &str = "warden/prompt";
+const TEXTS: [&str; 9] = [
+    ASKED, ANSWERED, SAID, TOPIC, STORY, NEEDS, BACKGROUND, CACHE, PROMPT,
 ];
 
 /// What a block's program last reported. A block with no root status record is `Idle`.
@@ -133,6 +135,8 @@ pub struct BlockStatus {
     pub background: Option<String>,
     /// The [`CACHE`] record's text.
     pub cache: Option<String>,
+    /// The [`PROMPT`] record's text.
+    pub prompt: Option<String>,
     /// When the root record was last reported (Rex's `updated_at`): one finish's own stamp, so
     /// whether that finish was seen outlives warden ([`super::attention::needs_you`]).
     pub at: Option<String>,
@@ -215,6 +219,7 @@ pub(super) struct Tracked {
     needs: Fact<Option<String>>,
     background: Fact<Option<String>>,
     cache: Fact<Option<String>>,
+    prompt: Fact<Option<String>>,
 }
 
 impl Tracked {
@@ -229,6 +234,7 @@ impl Tracked {
             &self.needs,
             &self.background,
             &self.cache,
+            &self.prompt,
         ];
         let (state, kind, msg, at) = match &self.record.value {
             // A turn that ended with background work still running: Claude Code reads working
@@ -265,6 +271,7 @@ impl Tracked {
             needs: self.needs.value.clone(),
             background: self.background.value.clone(),
             cache: self.cache.value.clone(),
+            prompt: self.prompt.value.clone(),
             at,
         })
     }
@@ -280,6 +287,7 @@ impl Tracked {
             NEEDS => Some(&mut self.needs),
             BACKGROUND => Some(&mut self.background),
             CACHE => Some(&mut self.cache),
+            PROMPT => Some(&mut self.prompt),
             _ => None,
         }
     }

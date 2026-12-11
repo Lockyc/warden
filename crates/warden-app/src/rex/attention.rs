@@ -5,7 +5,8 @@
 //! which outlive warden. Everything that shows a need — the agent row, its group, a folded fork,
 //! the tally, the project row's badge — reads that one answer from the agent list.
 //!
-//! [`Attention`] decides only banners: a block moving into `blocked` or `done` raises one, once.
+//! [`Attention`] decides only banners: a block moving into `blocked` or `done` raises one, once,
+//! and a `done` once per prompt of the user's.
 //! It also holds which blocks are going away. Held in memory; a block's first report is the
 //! baseline, so a launch raises no banner.
 
@@ -73,19 +74,36 @@ pub fn banner_body(
 /// Each block's last need, for banners, and the blocks going away. A `dismissed` block's agent
 /// tab is closing or going to sleep: its program ending as its window closes reports `done` or
 /// `error` while the record still names the block, so it never needs you.
+/// `finished` holds, per block, the user's prompt its last `done` banner followed.
 #[derive(Debug, Default)]
 pub struct Attention {
     needs: HashMap<String, Need>,
+    finished: HashMap<String, String>,
     dismissed: HashSet<String>,
 }
 
 impl Attention {
-    /// `block` reported `state`. True when that raises a banner: its need changed into `blocked`
-    /// or `done` since a report before this one, and it isn't going away.
-    pub fn observe(&mut self, block: &str, state: AgentState) -> bool {
+    /// `block` reported `state`, its turn following the user's prompt `prompt`. True when that
+    /// raises a banner: its need changed into `blocked` or `done` since a report before this one,
+    /// it isn't going away, and a `done` follows a prompt no `done` has bannered for. Turns a
+    /// subagent's report or a wakeup starts carry the last prompt on, so they banner no finish.
+    pub fn observe(&mut self, block: &str, state: AgentState, prompt: Option<&str>) -> bool {
         let now = need(state);
         let was = self.needs.insert(block.to_owned(), now);
-        now != Need::Nothing && was.is_some_and(|w| w != now) && !self.is_dismissed(block)
+        if now == Need::Nothing || !was.is_some_and(|w| w != now) || self.is_dismissed(block) {
+            return false;
+        }
+        if state != AgentState::Done {
+            return true;
+        }
+        match prompt {
+            Some(p) if self.finished.get(block).is_some_and(|f| f == p) => false,
+            Some(p) => {
+                self.finished.insert(block.to_owned(), p.to_owned());
+                true
+            }
+            None => true,
+        }
     }
 
     /// `block`'s agent tab is closing or going to sleep.
@@ -106,6 +124,7 @@ impl Attention {
     /// Stop tracking `block` (it belongs to no agent tab any more).
     pub fn forget(&mut self, block: &str) {
         self.needs.remove(block);
+        self.finished.remove(block);
         self.dismissed.remove(block);
     }
 }
@@ -146,48 +165,92 @@ mod tests {
             banner_body(Done, running, Some("Pick a or b"), Some("Built it")),
             "Pick a or b"
         );
-        assert_eq!(banner_body(Done, running, None, Some("Built it")), "Built it");
+        assert_eq!(
+            banner_body(Done, running, None, Some("Built it")),
+            "Built it"
+        );
         assert_eq!(banner_body(Done, running, None, None), "done");
         assert_eq!(
             banner_body(Blocked, Some("Allow rm?"), Some("x"), None),
             "Allow rm?"
         );
         assert_eq!(banner_body(Blocked, None, None, None), "blocked");
-        assert_eq!(banner_body(Error, Some("API error"), None, None), "API error");
+        assert_eq!(
+            banner_body(Error, Some("API error"), None, None),
+            "API error"
+        );
     }
 
     #[test]
     fn a_banner_once_per_change_into_a_need() {
         let mut a = Attention::default();
-        assert!(!a.observe("b", Working), "a first report is the baseline");
-        assert!(a.observe("b", Blocked), "into blocked");
-        assert!(!a.observe("b", Blocked), "the same state again");
-        assert!(!a.observe("b", Working), "working needs nothing");
-        assert!(a.observe("b", Done), "into done");
-        assert!(!a.observe("b", Error), "error reads as done");
-        assert!(a.observe("b", Blocked), "done to blocked is a change");
+        assert!(
+            !a.observe("b", Working, None),
+            "a first report is the baseline"
+        );
+        assert!(a.observe("b", Blocked, None), "into blocked");
+        assert!(!a.observe("b", Blocked, None), "the same state again");
+        assert!(!a.observe("b", Working, None), "working needs nothing");
+        assert!(a.observe("b", Done, None), "into done");
+        assert!(!a.observe("b", Error, None), "error reads as done");
+        assert!(a.observe("b", Blocked, None), "done to blocked is a change");
+    }
+
+    #[test]
+    fn a_finish_banners_once_per_prompt_of_yours() {
+        let mut a = Attention::default();
+        a.observe("b", Working, Some("p1"));
+        assert!(
+            a.observe("b", Done, Some("p1")),
+            "the turn your prompt began"
+        );
+        a.observe("b", Idle, Some("p1"));
+        assert!(
+            !a.observe("b", Done, Some("p1")),
+            "a turn a subagent's report woke"
+        );
+        a.observe("b", Working, Some("p1"));
+        assert!(
+            a.observe("b", Blocked, Some("p1")),
+            "blocked always banners"
+        );
+        assert!(a.observe("b", Error, Some("p1")), "an error always banners");
+        a.observe("b", Working, Some("p1"));
+        assert!(!a.observe("b", Done, Some("p1")), "still the same prompt");
+        a.observe("b", Working, Some("p2"));
+        assert!(a.observe("b", Done, Some("p2")), "your next prompt's turn");
+        a.observe("b", Working, None);
+        assert!(a.observe("b", Done, None), "no prompt record: every finish");
+        a.observe("b", Working, None);
+        assert!(a.observe("b", Done, None));
     }
 
     #[test]
     fn a_first_report_never_banners() {
         let mut a = Attention::default();
-        assert!(!a.observe("b", Done), "launch counts as everything seen");
+        assert!(
+            !a.observe("b", Done, None),
+            "launch counts as everything seen"
+        );
         a.forget("b");
-        assert!(!a.observe("b", Blocked), "forgotten: a baseline again");
+        assert!(
+            !a.observe("b", Blocked, None),
+            "forgotten: a baseline again"
+        );
     }
 
     #[test]
     fn a_dismissed_block_never_banners() {
         let mut a = Attention::default();
-        a.observe("b", Working);
+        a.observe("b", Working, None);
         a.dismiss("b");
         assert!(a.is_dismissed("b"));
         assert!(
-            !a.observe("b", Error),
+            !a.observe("b", Error, None),
             "its program ending as the window closes"
         );
         a.restore("b");
-        assert!(a.observe("b", Blocked), "restored: it raises again");
+        assert!(a.observe("b", Blocked, None), "restored: it raises again");
         a.dismiss("b");
         a.forget("b");
         assert!(!a.is_dismissed("b"), "forgotten: no longer dismissed");

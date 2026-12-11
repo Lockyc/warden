@@ -15,8 +15,8 @@
 #   writes nothing else. Every prompt clears `warden/needs`. The reply's first line is `warden/said`,
 #   until the turn's digest (`digest`, also run on a resume) rewrites it with `warden/topic`,
 #   `warden/story`, `warden/asked` and `warden/needs`. Stop also writes `warden/background`, what is still
-#   running as the turn ends, which every prompt clears first, and Stop and a resume
-#   `warden/cache`, when the prompt cache goes cold. These need `jq`; without it they do nothing.
+#   running as the turn ends, which every prompt clears first, and `warden/prompt`, which prompt of
+#   the user's the turn follows. Stop and a resume write `warden/cache`, when the prompt cache goes cold. These need `jq`; without it they do nothing.
 #
 # Prints nothing to stdout (Claude Code adds SessionStart's and UserPromptSubmit's stdout to the
 # agent's context) and always exits 0, so a hook failure never blocks the agent. A failure (no
@@ -220,6 +220,20 @@ cache() {
 		else "" end' 2>/dev/null | put warden/cache
 }
 
+# Record `warden/prompt`: the id of the user's own last prompt, which a turn woken by a subagent,
+# a task or a wakeup (`promptSource` "system") carries on. warden banners one finish per id.
+# Written at Stop, as the transcript holds no prompt until its turn runs, and before Claude
+# Code's own record of the finish.
+user_prompt() {
+	command -v jq >/dev/null 2>&1 || return 0
+	path=$(field transcript_path)
+	[ -r "$path" ] || return 0
+	jq -rn 'reduce (inputs | select(.type == "user" and .isSidechain != true and .isMeta != true
+			and .promptSource != "system" and (.message.content | type) == "string"
+			and (.message.content | startswith("<") | not))) as $l
+		(""; $l.promptId // $l.uuid // "")' "$path" 2>/dev/null | put warden/prompt
+}
+
 # What a prompt is: `skip` (Claude Code's own, or blank), `answer` (short) or `ask`.
 KIND='def kind: (gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ")) as $p
 	| if $p == "" or ($p | startswith("<")) then "skip"
@@ -289,6 +303,7 @@ SessionStart)
 	;;
 UserPromptSubmit) prompt ;;
 Stop)
+	user_prompt
 	record warden/said last_assistant_message
 	background
 	cache

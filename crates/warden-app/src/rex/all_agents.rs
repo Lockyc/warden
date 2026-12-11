@@ -235,6 +235,7 @@ mod tests {
             needs: None,
             background: None,
             cache: None,
+            prompt: None,
             at: at.map(Into::into),
         }
     }
