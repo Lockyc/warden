@@ -185,7 +185,7 @@ just gate         # the full pre-merge gate
 just install      # build, install to /Applications, and relaunch
 ```
 
-`examples/config.toml` points at the mock project tree in [`examples/projects/`](examples/projects/README.md). A source build is ad-hoc signed; `just install` re-signs it with your *Developer ID Application* certificate when one is in your keychain, which on macOS 26 avoids slow command launches. Crate layout, branch model and release process: [CLAUDE.md](CLAUDE.md).
+`examples/config.toml` points at the mock project tree in [`examples/projects/`](examples/projects/README.md). A source build is ad-hoc signed; `just install` re-signs it with your *Developer ID Application* certificate when one is in your keychain, which on macOS 26 avoids slow command launches. Crate layout: [CLAUDE.md](CLAUDE.md). Branch model and release process: [docs/releasing.md](docs/releasing.md).
 
 ## License
 

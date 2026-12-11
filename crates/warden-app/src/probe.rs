@@ -72,7 +72,7 @@ type ProbeWork = (String, PathBuf, String, String);
 /// Batching N tabs into one `amux` invocation is the next lever and is deferred in agentmux's
 /// `docs/FOLLOWUPS.md`; the fix belongs there, not here, because amux owns the socket layout.
 ///
-/// **Two mitigations bound this cost so it no longer stutters rendering:** agentmux's
+/// **Two mitigations bound this cost, so the sweep never stalls rendering:** agentmux's
 /// `session_log.sh dropped` short-circuits (grep-cost) when the cwd never appears in the ledger —
 /// the dominant `[[window.root]]` case — and every sweep worker runs at utility QoS (see
 /// `set_utility_qos`), so the `amux --probe` children inherit it and yield to libghostty's render
