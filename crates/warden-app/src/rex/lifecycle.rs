@@ -2968,7 +2968,10 @@ mod tests {
             Some("window:1"),
             Some("claude --resume x"),
         );
-        assert_eq!(sleep_refusal(&[live.clone()]), Some(NO_AGENT_SELECTED));
+        assert_eq!(
+            sleep_refusal(std::slice::from_ref(&live)),
+            Some(NO_AGENT_SELECTED)
+        );
         assert_eq!(sleep_refusal(&[selected(live)]), None);
         let asleep = record("a", RecordState::Asleep, None, Some("claude --resume x"));
         assert_eq!(sleep_refusal(&[selected(asleep)]), Some(ALREADY_ASLEEP));
