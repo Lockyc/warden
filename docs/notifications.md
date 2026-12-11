@@ -108,7 +108,7 @@ attached). When on, warden appends a trace to **`$TMPDIR/warden-notify-dbg.log`*
 dir, e.g. `/var/folders/…/T/` — not world-shared `/tmp`, so another local user can't read the traced
 notification text; see `notify_debug_log` in `notify.rs`): the signal type, the
 target tab and its visible/hidden state, whether `banner::fire` posted, whether usernoted accepted,
-and whether `willPresent` fired (shell-core's steps reach the log through `banner::set_trace`). A
+and whether `willPresent` fired (shell-core's steps reach the log through `shell_core::set_trace`). A
 reproduction that shows all of those succeeding while no banner appears on screen is the signature
 of the OS-side suppression above — and the proof to *not* edit `notify.rs` or shell-core's `banner`.
 

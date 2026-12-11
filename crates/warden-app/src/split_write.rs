@@ -86,7 +86,7 @@ fn locate<'a>(window: &'a RawWindow, tab: &Tab, base: &Path) -> Result<Origin<'a
         };
         Some(Ok(Origin::Curated { group, by, raw: t }))
     };
-    if let Some(found) = curated(&window.extra.tabs, None) {
+    if let Some(found) = curated(&window.tabs, None) {
         return found;
     }
     for g in &window.groups {
@@ -916,7 +916,7 @@ server = "s"
                 let sizes: Vec<f64> = panes(&c.config, "A").into_iter().map(|p| p.0).collect();
                 assert_resolved(&sizes);
                 let raw = warden_config::raw::parse(&std::fs::read_to_string(&p).unwrap()).unwrap();
-                assert_stored(raw.windows[0].extra.tabs[0].split.as_ref());
+                assert_stored(raw.windows[0].tabs[0].split.as_ref());
             }
 
             #[test]

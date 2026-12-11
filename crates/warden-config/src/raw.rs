@@ -141,12 +141,6 @@ pub struct RawWindowExtras {
     pub resume: Option<String>,
     pub server: Option<String>,
     pub split: Option<RawSplit>,
-    // Loose tabs declared directly under the window (`[[window.tab]]`) — ungrouped,
-    // rendered in a headerless section before any named groups. Resolution flattens
-    // loose tabs + each group's tabs into one ordered `Tab` list, tagging every tab
-    // with its group (loose = `None`); see resolve.rs.
-    #[serde(default, rename = "tab")]
-    pub tabs: Vec<RawTab>,
     // Project-tree roots (`[[window.root]]`): a scanned projects dir whose discovered
     // git projects are synthesized into tabs app-side. A new cascade level for its
     // projects (root→window→global); see resolve.rs. Presented as a labelled section.
@@ -250,7 +244,7 @@ cmd = "tmux"
         assert_eq!(p.colour.as_deref(), Some("#0f8a8a"));
         assert_eq!(p.extra.shell.as_deref(), Some("zsh"));
         assert_eq!(p.extra.cmd.as_deref(), Some("tmux"));
-        let tabs = &p.extra.tabs;
+        let tabs = &p.tabs;
         assert_eq!(tabs.len(), 2);
         assert_eq!(tabs[0].cmd.as_deref(), Some("tmux"));
         assert!(tabs[0].load_on_open);
@@ -294,8 +288,8 @@ colour = "#0f8a8a"
         .unwrap();
         let w = &cfg.windows[0];
         // Loose tabs and group blocks are independent TOML arrays.
-        assert_eq!(w.extra.tabs.len(), 1);
-        assert_eq!(w.extra.tabs[0].dir, "~/notes");
+        assert_eq!(w.tabs.len(), 1);
+        assert_eq!(w.tabs[0].dir, "~/notes");
         assert_eq!(w.groups.len(), 2);
         assert_eq!(w.groups[0].name, "frontend");
         assert_eq!(w.groups[0].tabs.len(), 2);
@@ -442,7 +436,7 @@ split = false
         );
         let w = &cfg.windows[0].extra;
         assert_eq!(w.split, Some(RawSplit::Off(false)));
-        assert_eq!(w.tabs[0].split, Some(RawSplit::Off(true)));
+        assert_eq!(cfg.windows[0].tabs[0].split, Some(RawSplit::Off(true)));
         assert!(
             matches!(w.roots[0].split, Some(RawSplit::On(ref t)) if t.cmd.as_deref() == Some("x"))
         );
@@ -473,7 +467,7 @@ colour = "#000000"
 "##,
         )
         .unwrap();
-        let Some(RawSplit::On(t)) = &cfg.windows[0].extra.tabs[0].split else {
+        let Some(RawSplit::On(t)) = &cfg.windows[0].tabs[0].split else {
             panic!("split table")
         };
         let panes = t.panes.as_ref().unwrap();

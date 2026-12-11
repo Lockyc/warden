@@ -524,11 +524,12 @@ fn resolve_window(
     // presentation only — so every tab resolves identically (tab → window → global)
     // and just carries its group name. Identity uniqueness (id-else-dir) is window-wide
     // (shared `seen_keys` across loose + grouped tabs); titles may repeat.
-    let total: usize = x.tabs.len() + rp.groups.iter().map(|g| g.tabs.len()).sum::<usize>();
+    // Loose tabs are config-core's `Window::tabs` (`[[window.tab]]`).
+    let total: usize = rp.tabs.len() + rp.groups.iter().map(|g| g.tabs.len()).sum::<usize>();
     let mut tabs = Vec::with_capacity(total);
     let mut seen_keys = HashSet::new();
 
-    for rt in &x.tabs {
+    for rt in &rp.tabs {
         tabs.push(resolve_tab(
             rt,
             None,
@@ -866,6 +867,15 @@ fn resolve_root(
         warnings.push(Warning {
             window: rp.title.clone(),
             message: format!("root dir does not exist: {}", root_dir.dir.display()),
+        });
+    } else if let Some((_, e)) = config_core::unreadable_roots(std::slice::from_ref(&root_dir))
+        .into_iter()
+        .next()
+    {
+        // Its projects would quietly not appear: say why.
+        warnings.push(Warning {
+            window: rp.title.clone(),
+            message: format!("root dir can't be read: {}: {e}", root_dir.dir.display()),
         });
     }
     let Cascaded {
@@ -2353,6 +2363,24 @@ title = "dev"
         assert!(warnings
             .iter()
             .any(|w| w.message.contains("root dir does not exist")));
+    }
+
+    #[test]
+    fn root_unreadable_dir_warns() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("warden-locked-root-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let got = resolve_str(&format!(
+            "[[window]]\ntitle = \"dev\"\n  [[window.root]]\n  dir = \"{}\"\n",
+            dir.display()
+        ));
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::remove_dir_all(&dir).ok();
+        let (_cfg, warnings) = got.unwrap();
+        assert!(warnings
+            .iter()
+            .any(|w| w.message.starts_with("root dir can't be read:")));
     }
 
     #[test]

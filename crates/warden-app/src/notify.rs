@@ -39,7 +39,8 @@ fn notify_debug_log() -> std::path::PathBuf {
 
 /// Append a line to the trace log — a no-op unless `notify_debug` is enabled. Best-effort: a failed
 /// open is silently ignored (diagnostics must never affect the notification path). Also the sink
-/// for shell-core's own banner steps (`banner::set_trace`).
+/// for shell-core's trace lines, its banner steps among them (`shell_core::set_trace`); with
+/// `notify_debug` off none is set, and shell-core's failures go to stderr.
 fn dbglog(msg: &str) {
     if !NOTIFY_DEBUG.load(Ordering::Relaxed) {
         return;
@@ -105,7 +106,7 @@ pub fn focus_tab(app: &AppHandle, label: &str, id: &str, agent: Option<&str>) {
 pub fn init(app: AppHandle, debug: bool) {
     NOTIFY_DEBUG.store(debug, Ordering::Relaxed);
     if debug {
-        banner::set_trace(dbglog);
+        shell_core::set_trace(dbglog);
     }
     banner::init(&app, focus_window_tab);
     // The sink is the single entry point for every surface signal, so it fans out by kind: a dead
