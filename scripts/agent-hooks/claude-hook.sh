@@ -19,7 +19,9 @@
 #   `warden/cache`, when the prompt cache goes cold. These need `jq`; without it they do nothing.
 #
 # Prints nothing to stdout (Claude Code adds SessionStart's and UserPromptSubmit's stdout to the
-# agent's context) and always exits 0, silently, so a hook failure never blocks the agent.
+# agent's context) and always exits 0, so a hook failure never blocks the agent. A failure (no
+# `jq`, a digest call that failed or came back empty, a tty it couldn't write) is appended to
+# `${XDG_STATE_HOME:-~/.local/state}/warden/hook.log` instead.
 #
 # Claude Code runs a hook in its own session with no controlling terminal, so `/dev/tty` can't be
 # opened (and `[ -w /dev/tty ]` is true regardless, mode 666). The agent itself holds the
@@ -37,6 +39,16 @@ field() {
 		sed -n "s/.*\"$1\"[[:space:]]*:[[:space:]]*\"\\([^\"]*\\)\".*/\\1/p"
 }
 
+# Append a failure, `$1`, to the hook log, with the time and the hook event. Best-effort.
+hook_log=${XDG_STATE_HOME:-$HOME/.local/state}/warden/hook.log
+hooklog() {
+	{
+		mkdir -p "${hook_log%/*}" &&
+			printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$(field hook_event_name)" "$1" \
+				>>"$hook_log"
+	} 2>/dev/null
+}
+
 [ -n "$CLAUDE_PID" ] || exit 0
 tty=$(ps -o tty= -p "$CLAUDE_PID" 2>/dev/null | tr -d ' ')
 case $tty in
@@ -46,7 +58,7 @@ esc=$(printf '\033')
 
 # One printf of the whole sequence: one write, so the agent's own output can't split it.
 emit() {
-	{ printf '%s' "$1" >"/dev/$tty"; } 2>/dev/null
+	{ printf '%s' "$1" >"/dev/$tty"; } 2>/dev/null || hooklog "couldn't write /dev/$tty"
 }
 
 # Record `$1` holding the text on stdin, without control characters or markdown emphasis, at
@@ -70,7 +82,10 @@ put() {
 # Record `$1` holding the hook input's `$2`, as `put` takes it with `$3`; nothing when that is
 # empty.
 record() {
-	command -v jq >/dev/null 2>&1 || return 0
+	command -v jq >/dev/null 2>&1 || {
+		hooklog "no jq on PATH: the rows stay empty"
+		return 0
+	}
 	text=$(printf '%s' "$input" | jq -r --arg k "$2" '.[$k] // ""' 2>/dev/null)
 	[ -n "$text" ] || return 0
 	printf '%s' "$text" | put "$1" "${3:-}"
@@ -139,10 +154,16 @@ $excerpt"
 			claude -p --model haiku --no-session-persistence --tools "" --strict-mcp-config \
 			--setting-sources "" --settings '{"disableAllHooks":true}' \
 			--system-prompt "$DIGEST_PROMPT" --output-format json --json-schema "$DIGEST_SCHEMA" \
-			2>/dev/null) || exit 0
+			2>/dev/null) || {
+			hooklog "digest: claude -p failed (exit $?)"
+			exit 0
+		}
 		[ "$(cat "$digest_dir/$sid" 2>/dev/null)" = "$token" ] || exit 0
 		d=$(printf '%s' "$out" | jq -c '.structured_output // empty' 2>/dev/null)
-		[ -n "$d" ] || exit 0
+		[ -n "$d" ] || {
+			hooklog "digest: no structured_output in claude's answer"
+			exit 0
+		}
 		# Oldest first, so an over-long story loses its oldest threads, never the one under way;
 		# an empty answer keeps the previous story.
 		s=$(printf '%s' "$d" | jq -r '.story // "" | gsub("\\s+"; " ")
