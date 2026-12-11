@@ -12,7 +12,7 @@
 #   and clears `warden/answered`; a short one (at most three words, 20 characters: "b",
 #   "yes, go") is `warden/answered` instead, beside the ask it answers; one that opens with `<`
 #   is Claude Code's own (a background task's `<task-notification>`, a command's output) and
-#   writes nothing else. Either clears `warden/needs`. The reply's first line is `warden/said`,
+#   writes nothing else. Every prompt clears `warden/needs`. The reply's first line is `warden/said`,
 #   until the turn's digest (`digest`, also run on a resume) rewrites it with `warden/topic`,
 #   `warden/story`, `warden/asked` and `warden/needs`. Stop also writes `warden/background`, what is still
 #   running as the turn ends, which every prompt clears first, and Stop and a resume
@@ -226,11 +226,12 @@ prompt() {
 	# Any prompt starts a turn, Claude Code's own included: the last turn's background count,
 	# which tells warden the turn has ended, waits for this turn's Stop.
 	emit "${esc}]7501;id=warden/background:state=clear${esc}\\"
-	kind=$(printf '%s' "$input" | jq -r "$KIND"' .prompt // "" | kind' 2>/dev/null)
-	[ "$kind" = skip ] && return 0
-	# Whatever the agent waited on is answered, and a digest still running is stale.
+	# What the last turn waited on is this turn's Stop to say again, so a digest still running
+	# for the last turn is stale.
 	rm -f "$digest_dir/$(field session_id)" 2>/dev/null
 	emit "${esc}]7501;id=warden/needs:state=clear${esc}\\"
+	kind=$(printf '%s' "$input" | jq -r "$KIND"' .prompt // "" | kind' 2>/dev/null)
+	[ "$kind" = skip ] && return 0
 	case $kind in
 	ask)
 		record warden/asked prompt all
