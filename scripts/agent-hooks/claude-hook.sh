@@ -91,8 +91,9 @@ record() {
 	printf '%s' "$text" | put "$1" "${3:-}"
 }
 
-# The digest of the turn just ended: a background Haiku call over the transcript's last turns
-# (and, at Stop, the reply that may not be in the file yet) that rewrites `warden/topic` and
+# The digest of the turn just ended: a background Haiku call over the user's last message, the
+# message it answers, the first two replies to it and the last five (with, at Stop, the reply
+# that may not be in the file yet), that rewrites `warden/topic` and
 # `warden/story` (each fed its previous value, kept per session in `story_dir` so a resume
 # carries it: the topic held unless the session's aim changes, the story merged with these
 # turns), `warden/asked` (a short reply read against the question it answers, so `warden/answered`
@@ -126,13 +127,18 @@ digest() {
 			elif .type == "assistant" and ($c | type) == "array" then
 				([$c[] | select(.type == "text") | .text] | join("\n")) as $t
 				| if $t == "" then empty else {who: "Agent", text: $t} end
-			else empty end] as $m
-		| ([$m[] | select(.who == "User")] | first) as $first
-		| (if $last == "" then $m
-			else ($m | (map(.who) | rindex("User")) as $u
-				| (if $u == null then [] else .[:$u + 1] end) + [{who: "Agent", text: $last}])
-			end)
-		| .[-8:]
+			else empty end] as $file
+		| ([$file[] | select(.who == "User")] | first) as $first
+		| (if $last == "" then $file
+			else ($file | if .[-1] == {who: "Agent", text: $last} then .[:-1] else . end)
+				+ [{who: "Agent", text: $last}]
+			end) as $m
+		| ($m | map(.who) | rindex("User")) as $u
+		| if $u == null then $m[-8:]
+			else $m[([$u - 1, 0] | max):$u + 1]
+				+ ($m[$u + 1:] | if length > 7 then .[:2] + .[-5:] else . end)
+			end
+		| if .[-1].who == "Agent" then .[-1].who = "Agent, last reply" else . end
 		| (if $first then "The conversation opened with: \($first.text[:400])\n\n" else "" end)
 			+ (map("\(.who): \(.text | if length > 1500 then .[:700] + " … " + .[-700:] else . end)")
 				| join("\n\n"))' "$path" 2>/dev/null)
