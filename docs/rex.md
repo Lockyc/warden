@@ -11,22 +11,13 @@ links:
 
 # Rex-backed tabs — the hub, the relay and the pane mapping
 
-Read before touching `crates/rex-client`, `crates/warden-relay`, `crates/warden-app/src/rex/`, or
-anything a tab with a `server` does differently from a plain one. Each module's docblock carries its
-own mechanism; this doc holds the map and the rules no single module owns.
+Read before touching `crates/rex-client`, `crates/warden-relay`, `crates/warden-app/src/rex/`, or anything a tab with a `server` does differently from a plain one. Each module's docblock carries its own mechanism; this doc holds the map and the rules no single module owns.
 
 ## The normal case
 
-Rex is Superlogical's server-side terminal multiplexer: a server keeps
-sessions alive and clients attach to them. A tab whose config resolves a `server` (`"local"` for
-this Mac's Rex server, or a host label from Rex's host list) is a **Rex tab**. Each of its panes —
-the main pane and the split — is one Rex session on that server, and the pane's surface runs
-`warden-relay` as its command instead of a shell. Everything else is a plain tab's path: the
-sidebar, splits, pop-out, the `TerminalSurface` seam. Closing things only detaches, so reopening
-shows the same live screen.
+Rex is Superlogical's server-side terminal multiplexer: a server keeps sessions alive and clients attach to them. A tab whose config resolves a `server` (`"local"` for this Mac's Rex server, or a host label from Rex's host list) is a **Rex tab**. Each of its panes — the main pane and the split — is one Rex session on that server, and the pane's surface runs `warden-relay` as its command instead of a shell. Everything else is a plain tab's path: the sidebar, splits, pop-out, the `TerminalSurface` seam. Closing things only detaches, so reopening shows the same live screen.
 
-Plain tabs are a permanent kind, not a legacy path: Rex is optional and invite-only, and warden is
-public. Rex is chosen per tab.
+Plain tabs are a permanent kind, not a legacy path: Rex is optional and invite-only, and warden is public. Rex is chosen per tab.
 
 ## The map
 
@@ -61,86 +52,22 @@ pane surface ── warden-relay ── its own control connection ─┤  (loca
                                └─ data stream ──────────────┘
 ```
 
-The relay mints its own tickets, so the stream belongs to the relay's client and lives as long as
-the relay does. The one channel between warden-app and a relay is the report socket
-(`--report`, `rex/reports.rs`). An agent's hook (`scripts/agent-hooks/claude-hook.sh`,
-wired per the README's Install) writes `ESC _ warden1;resume=<base64> ESC \` to the agent's terminal;
-`StreamDemux` strips it from the output and the relay forwards it as a JSON line
-`{"session","block","resume"}`. Any program in the pane can write that sequence, and a woken agent's
-window types the stored command into a shell, so a report is untrusted: `AgentStore::report_resume`
-keeps only a command matching `agents::RESUME_SHAPES`, and loading checks it again. A missing or
-unreachable socket drops the report; streaming continues.
+The relay mints its own tickets, so the stream belongs to the relay's client and lives as long as the relay does. The one channel between warden-app and a relay is the report socket (`--report`, `rex/reports.rs`). An agent's hook (`scripts/agent-hooks/claude-hook.sh`, wired per the README's Install) writes `ESC _ warden1;resume=<base64> ESC \` to the agent's terminal; `StreamDemux` strips it from the output and the relay forwards it as a JSON line `{"session","block","resume"}`. Any program in the pane can write that sequence, and a woken agent's window types the stored command into a shell, so a report is untrusted: `AgentStore::report_resume` keeps only a command matching `agents::RESUME_SHAPES`, and loading checks it again. A missing or unreachable socket drops the report; streaming continues.
 
-The protocol's reference is the one each server serves at `GET /llms.txt` on its socket; Rex's docs
-site omits it.
+The protocol's reference is the one each server serves at `GET /llms.txt` on its socket; Rex's docs site omits it.
 
 ## Invariants across the pieces
 
-- **A pane's Rex identity is its spec id** (`registry::rex_pane_key`): the tab key for the main
-  pane, `registry::secondary_id` of it for the split, `rex:<session id>` for an unclaimed row
-  (`unclaimed::is_unclaimed`); an agent's is `registry::agent_key`, bound to its block by the
-  open. A split removed from the config and added back therefore reattaches its session. Two
-  windows holding the same tab key share one session.
-- **Rex owns windows; warden owns records.** Which sessions and windows exist, who owns a block,
-  whether a program exited and each block's status are read from Rex. warden keeps only what Rex
-  can't: the store's pane → session mapping and the agent records (`rex/agents.rs` — group, order,
-  resume command, asleep or closed), reconciled against Rex's windows whenever they change
-  (`agents::reconcile`).
-- **Agent status comes from the hub, never a relay** (`program_status_changed`, `title_changed`;
-  `rex/windows.rs`), so an agent tab that isn't on screen still raises a banner. Whether an agent
-  needs you is one function, `attention::needs_you`, of Rex's root-record stamp against the agent
-  record's `seen`; the row, its group, a folded fork, the tally and the project row's badge all read
-  it from the list, and the page reports the selected agent seen (`agent_seen`). The summary
-  block's rows ride the same path: *doing* is the root record's `msg`, and *asked* / *said* /
-  *topic* / *story* / *needs* are OSC 7501 child records the hook writes straight to Rex (`warden/asked`,
-  `warden/answered`, `warden/said`, `warden/topic`, `warden/story`, `warden/needs`; which prompt is which and
-  the end-of-turn digest that rewrites them: `scripts/agent-hooks/claude-hook.sh`), so they reach
-  warden for an agent no relay streams, and on a remote server. *title*, in the row and the summary alike, is a name the user gave the tab (until Reset Name), else the topic, else the window's name.
-  The root record is Claude Code's own: it reads working for as long as background shells or
-  agents run, after the main turn ends as well, so it can't tell an agent still answering from
-  one waiting on you with work in the background. So the hook writes `warden/background` at Stop
-  from the payload's `background_tasks` and clears it on any prompt, and while it stands beside a
-  `warden/needs` the block reads done (`windows.rs::Tracked::status`): the row, its needs, the
-  tally and attention all follow. Without a need the turn was a status message (a subagent
-  wave's progress) and the block reads idle. The row shows the count on its second line. Beside it sits `warden/cache`, the
-  epoch second the prompt cache goes cold (the hook's `cache`), as a countdown chip there and on
-  the summary's title row.
-- **A main pane's session windows are its agent tabs**, one surface each — the window's first
-  terminal block — with only the selected one on screen. A split pane's session windows are its
-  scratch tabs, each showing every block of its split tree (`docs/native-splits-direction.md`).
-  The All Agents tab holds its own surface per selected agent, on that agent's block, and the
-  size goes to whichever surface is on screen. Beside it sits the shown agent's project's scratch
-  column, on its own block surfaces over that project's column session (`Registry::set_all_agents_column`);
-  its split comes from the project's owning window (`WindowManager::project_owner`). An unclaimed
-  row shows one block: the first terminal block of its session's first window.
-- **`cmd` and each split pane's `cmd` are typed once, when warden creates the session**
-  (`initial_input`); a woken agent's window types its resume command instead. Reattaching types
-  nothing (`spawn::effective_spec` clears `startup`).
-- **No open wakes an agent** — only selecting its row does (`lifecycle::select`). An open
-  attaches what is live and leaves a pane holding only wakeable agents blank, its scratch column
-  loaded (`Pane::holds_column`); a pane with nothing
-  live and nothing to wake it loads.
-- **Size has one writer: warden-app.** A block's size is its owner's. warden-app claims
-  (`own_block take`, then `resize`) when the user turns to a pane — focus gained in the key window,
-  the window becoming key, a key or mouse press — taken from AppKit (`SurfaceSignal::UserInput`,
-  see `docs/surface.md`), and resends the size on a frame change only while it owns the block.
-  Whoever was last used owns the size, and focus *gain* is an edge, so two clients can't
-  ping-pong. The relay never resizes and drops each terminal-generated reply a read
-  carries whole (`rex_client::wire::strip_terminal_replies`): the server answers terminal queries itself, so a
-  forwarded reply is a doubled answer and a spurious claim trigger.
-- **AppKit's main thread never waits on the network.** Opens run on an opener worker
-  (`spawn::opener`), claims on the `Sizer` worker, ☠ and exit checks on their own workers; the hub
-  never holds its state lock across a network call.
-- **An open answers within `OPEN_BUDGET`**, every step on one deadline: a pane opens or reports its
-  server unreachable. Starting a stopped local Rex fits inside that budget, and **only a tab open
-  starts Rex** — the launch/reload connect (to the servers `unclaimed::launch_servers` returns)
-  never does, so a Rex the user quit stays quit. The same goes for the watch at launch, reload,
-  window open and rescan (`RexHub::watch_project`) and a followed Refresh or Exit: they attach
-  stored sessions and never create or start one.
-- **A change to an open scratch column waits out a slow Rex** (`column::CHANGE_BUDGET`, not
-  `OPEN_BUDGET`): a sent request is carried out however late Rex answers. A column takes one new
-  tab / split / tab close at a time (`Registry::begin_column_change`); Split and New Scratch Tab
-  show the reason meanwhile.
+- **A pane's Rex identity is its spec id** (`registry::rex_pane_key`): the tab key for the main pane, `registry::secondary_id` of it for the split, `rex:<session id>` for an unclaimed row (`unclaimed::is_unclaimed`); an agent's is `registry::agent_key`, bound to its block by the open. A split removed from the config and added back therefore reattaches its session. Two windows holding the same tab key share one session.
+- **Rex owns windows; warden owns records.** Which sessions and windows exist, who owns a block, whether a program exited and each block's status are read from Rex. warden keeps only what Rex can't: the store's pane → session mapping and the agent records (`rex/agents.rs` — group, order, resume command, asleep or closed), reconciled against Rex's windows whenever they change (`agents::reconcile`).
+- **Agent status comes from the hub, never a relay** (`program_status_changed`, `title_changed`; `rex/windows.rs`), so an agent tab that isn't on screen still raises a banner. Whether an agent needs you is one function, `attention::needs_you`, of Rex's root-record stamp against the agent record's `seen`; the row, its group, a folded fork, the tally and the project row's badge all read it from the list, and the page reports the selected agent seen (`agent_seen`). The summary block's rows ride the same path: *doing* is the root record's `msg`, and *asked* / *said* / *topic* / *story* / *needs* are OSC 7501 child records the hook writes straight to Rex (`warden/asked`, `warden/answered`, `warden/said`, `warden/topic`, `warden/story`, `warden/needs`; which prompt is which and the end-of-turn digest that rewrites them: `scripts/agent-hooks/claude-hook.sh`), so they reach warden for an agent no relay streams, and on a remote server. *title*, in the row and the summary alike, is a name the user gave the tab (until Reset Name), else the topic, else the window's name. The root record is Claude Code's own: it reads working for as long as background shells or agents run, after the main turn ends as well, so it can't tell an agent still answering from one waiting on you with work in the background. So the hook writes `warden/background` at Stop from the payload's `background_tasks` and clears it on any prompt, and while it stands beside a `warden/needs` the block reads done (`windows.rs::Tracked::status`): the row, its needs, the tally and attention all follow. Without a need the turn was a status message (a subagent wave's progress) and the block reads idle. The row shows the count on its second line. Beside it sits `warden/cache`, the epoch second the prompt cache goes cold (the hook's `cache`), as a countdown chip there and on the summary's title row.
+- **A main pane's session windows are its agent tabs**, one surface each — the window's first terminal block — with only the selected one on screen. A split pane's session windows are its scratch tabs, each showing every block of its split tree (`docs/native-splits-direction.md`). The All Agents tab holds its own surface per selected agent, on that agent's block, and the size goes to whichever surface is on screen. Beside it sits the shown agent's project's scratch column, on its own block surfaces over that project's column session (`Registry::set_all_agents_column`); its split comes from the project's owning window (`WindowManager::project_owner`). An unclaimed row shows one block: the first terminal block of its session's first window.
+- **`cmd` and each split pane's `cmd` are typed once, when warden creates the session** (`initial_input`); a woken agent's window types its resume command instead. Reattaching types nothing (`spawn::effective_spec` clears `startup`).
+- **No open wakes an agent** — only selecting its row does (`lifecycle::select`). An open attaches what is live and leaves a pane holding only wakeable agents blank, its scratch column loaded (`Pane::holds_column`); a pane with nothing live and nothing to wake it loads.
+- **Size has one writer: warden-app.** A block's size is its owner's. warden-app claims (`own_block take`, then `resize`) when the user turns to a pane — focus gained in the key window, the window becoming key, a key or mouse press — taken from AppKit (`SurfaceSignal::UserInput`, see `docs/surface.md`), and resends the size on a frame change only while it owns the block. Whoever was last used owns the size, and focus *gain* is an edge, so two clients can't ping-pong. The relay never resizes and drops each terminal-generated reply a read carries whole (`rex_client::wire::strip_terminal_replies`): the server answers terminal queries itself, so a forwarded reply is a doubled answer and a spurious claim trigger.
+- **AppKit's main thread never waits on the network.** Opens run on an opener worker (`spawn::opener`), claims on the `Sizer` worker, ☠ and exit checks on their own workers; the hub never holds its state lock across a network call.
+- **An open answers within `OPEN_BUDGET`**, every step on one deadline: a pane opens or reports its server unreachable. Starting a stopped local Rex fits inside that budget, and **only a tab open starts Rex** — the launch/reload connect (to the servers `unclaimed::launch_servers` returns) never does, so a Rex the user quit stays quit. The same goes for the watch at launch, reload, window open and rescan (`RexHub::watch_project`) and a followed Refresh or Exit: they attach stored sessions and never create or start one.
+- **A change to an open scratch column waits out a slow Rex** (`column::CHANGE_BUDGET`, not `OPEN_BUDGET`): a sent request is carried out however late Rex answers. A column takes one new tab / split / tab close at a time (`Registry::begin_column_change`); Split and New Scratch Tab show the reason meanwhile.
 - **Footgun: Rex.app restarts the server under warden.** Its auto-install (`SUAutomaticallyUpdate`) and its idle-server auto-restart (`rex.server.automatic-restart-enabled`) each restart the local server and end every program; warden doesn't write Rex's prefs. Switch the first off at Settings › General › App Version, the Update Channel's info button, and the second with `defaults write com.superlogical.rex rex.server.automatic-restart-enabled -bool false` while Rex.app is quit; then update with Tab ▸ Update Rex Server.
 
 ## Lifecycle
@@ -165,44 +92,23 @@ site omits it.
 | The pane or its block changes size | Once the size settles, the relay ends its stream and redraws from a fresh snapshot fitted to the pane — output laid out for one size garbles a pane of another. | `warden-relay` `Redraw` |
 | The hub's control connection drops | Reconnected with the reconnect token; the session list is reread and claimed sessions reattached. | the hub's watcher |
 
-**Presence.** A Rex tab's dot is whether either pane's session (main or scratch column,
-`RexHub::tab_alive`) is in its server's session list — the
-last heard while the hub's connection is down: cyan; else a ghost while it holds asleep agents to
-wake (`AgentStore::has_wakeable`); else hollow. It never offers ▶
-start, which types `cmd`: opening the tab is its start. Its `probe` is not run
-(`docs/probing.md`).
+**Presence.** A Rex tab's dot is whether either pane's session (main or scratch column, `RexHub::tab_alive`) is in its server's session list — the last heard while the hub's connection is down: cyan; else a ghost while it holds asleep agents to wake (`AgentStore::has_wakeable`); else hollow. It never offers ▶ start, which types `cmd`: opening the tab is its start. Its `probe` is not run (`docs/probing.md`).
 
-**Remote servers.** `dir` is a path on the server (no `~` expansion, no existence check — see
-`docs/config.md`); the relay itself runs locally from `/`.
+**Remote servers.** `dir` is a path on the server (no `~` expansion, no existence check — see `docs/config.md`); the relay itself runs locally from `/`.
 
 ## Why a relay, not a libghostty patch
 
-`ghostty.h` feeds a surface only from its own child's PTY and cannot load a snapshot, so the
-stream needs a local process in the PTY. The alternative — patching libghostty to feed a surface
-from the network — puts a patch in Ghostty's termio internals, which have no stability promise, and
-carries a fork through every revendor, security revendors included; upstream points outside
-embedders at libghostty-vt, so the fork would be permanent. The relay costs one local PTY hop and
-one more build artifact, and links libghostty-vt only, from the same pinned commit as GhosttyKit
-(`docs/surface.md`). It is a separate binary so warden-app never links two libghostty builds.
+`ghostty.h` feeds a surface only from its own child's PTY and cannot load a snapshot, so the stream needs a local process in the PTY. The alternative — patching libghostty to feed a surface from the network — puts a patch in Ghostty's termio internals, which have no stability promise, and carries a fork through every revendor, security revendors included; upstream points outside embedders at libghostty-vt, so the fork would be permanent. The relay costs one local PTY hop and one more build artifact, and links libghostty-vt only, from the same pinned commit as GhosttyKit (`docs/surface.md`). It is a separate binary so warden-app never links two libghostty builds.
 
 Two other shapes are ruled out:
 
-- **A text-mode attach client** (tmux, or Rex's removed `rex attach`) puts a second emulator in the
-  path. A Rex pane has one parser in warden: the surface's libghostty.
-- **The relay doing everything**, including size: it can't tell the user's keystrokes from the
-  terminal's automatic replies and sees the surface size only through SIGWINCH, so size flaps.
-  Hence the split above — warden-app sizes, the relay streams.
+- **A text-mode attach client** (tmux, or Rex's removed `rex attach`) puts a second emulator in the path. A Rex pane has one parser in warden: the surface's libghostty.
+- **The relay doing everything**, including size: it can't tell the user's keystrokes from the terminal's automatic replies and sees the surface size only through SIGWINCH, so size flaps. Hence the split above — warden-app sizes, the relay streams.
 
 ## Building and testing
 
-The relay is found beside the running binary (`spawn::relay_path`): `just run` builds it first, and
-the bundle carries it in `Contents/MacOS/` (`docs/releasing.md`). A bare `cargo run -p warden-app`
-doesn't build it, and its Rex tabs then fail to open.
+The relay is found beside the running binary (`spawn::relay_path`): `just run` builds it first, and the bundle carries it in `Contents/MacOS/` (`docs/releasing.md`). A bare `cargo run -p warden-app` doesn't build it, and its Rex tabs then fail to open.
 
-`just gate` never needs a real Rex install: the hub, relay and client tests run against
-`rex_client::fake`. The real-server checks are `#[ignore]`d — run them with `cargo test -p <crate>
--- --ignored` against a running local Rex server; each touches only the sessions it labels and
-destroys them.
+`just gate` never needs a real Rex install: the hub, relay and client tests run against `rex_client::fake`. The real-server checks are `#[ignore]`d — run them with `cargo test -p <crate> -- --ignored` against a running local Rex server; each touches only the sessions it labels and destroys them.
 
-Deferred work — remote roots, remote HTTPS, the closed set of resume shapes — is in
-`docs/FOLLOWUPS.md`.
+Deferred work — remote roots, remote HTTPS, the closed set of resume shapes — is in `docs/FOLLOWUPS.md`.

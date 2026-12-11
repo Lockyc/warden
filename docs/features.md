@@ -9,8 +9,7 @@ links:
 
 # Features in full
 
-The README's Features list is the summary; this is each feature in full. Every config key named
-here is in the README's [Configuration](../README.md#configuration) tables.
+The README's Features list is the summary; this is each feature in full. Every config key named here is in the README's [Configuration](../README.md#configuration) tables.
 
 - **Rex sessions** — set `server = "local"` (or a host label from Rex's host list — remote servers are untested so far, see [`FOLLOWUPS.md`](FOLLOWUPS.md)) and a tab's terminals live in sessions on a Rex server — Superlogical's server-side terminal multiplexer, currently an invite-only beta you need installed. ⌘W, closing the window and quitting warden only detach: reopening the tab shows the same live screen, and the session is reachable from Rex's other clients too. The terminal takes the size of whichever device you last typed in. ☠ ends the sessions; ⏻ sleeps the project — its agents go to sleep and its sessions end, naming first anything that can't come back — and the dot ghosts until you wake one from the agent list. The dot shows whether the sessions exist, and opening the tab starts them; warden starts the local Rex server when a tab needs it. Sessions no tab claims, on every Rex server warden is connected to (at launch, those your tabs name and any a past session was made on), are listed under `Rex · <server>` in each window with a Rex tab, so none is hidden. A Rex tab's dot, ☠ and ⏻ come from Rex, so its `probe`, `kill` and `suspend` aren't run. Tabs without `server` stay plain terminals.
 - **Agent tabs** — a Rex tab's main pane lists its agents in a column to its left, one per Rex window, so a window opened in Rex.app or on the phone shows up too. A summary block below the pane shows the selected agent's topic, your last ask (and any short reply to its options after it, like `→ b`), what it's doing — or, in bold, what it needs from you — and what it last did, rewritten after each turn by a short Haiku digest, in the project's colour, and a tile in that colour sits at the list's foot. Above the rows, a tally counts the agents needing you, working and asleep, and clicking **needs you** goes to the next one waiting. **+ New tab** (**⌘T**) starts another agent with the tab's `cmd`; each row shows its agent's status and title, renames on double-click, and drags into named groups that fold and stay when emptied; a group drags by its header, its **+** starts an agent in it, and its **⋯** removes it. From either pane of the tab, **⌘↑** / **⌘↓** (or **⌘K** / **⌘J**) step through the agents and **⌥⇧⌘↑** / **⌥⇧⌘↓** move one among its neighbours (a fork among its source's other forks), and **⌘W** closes it (**⌥⌘W** closes the project tab instead). A row's dots read as a project row's do: amber when the agent needs you (blocked, or finished since you last had it selected in a focused window, across restarts) — a padlock while it waits on a permission prompt — cyan for its session — pulsing while it works, a ghost while asleep. A row whose agent has finished its turn but left background work running says what, beside its name (`2 shells · 1 agent`). The project's row carries the same amber or padlock while any agent in it needs you, and an agent needing you while hidden raises a banner.
@@ -34,31 +33,16 @@ here is in the README's [Configuration](../README.md#configuration) tables.
 
 ## Session-presence probes
 
-A plain tab (no `server`) gets a session dot from a `probe` command — any check that exits 0 when
-the tab's session exists, such as a tmux session named after the tab:
+A plain tab (no `server`) gets a session dot from a `probe` command — any check that exits 0 when the tab's session exists, such as a tmux session named after the tab:
 
 ```toml
 probe = "tmux has-session -t {title}"
 ```
 
-so the dot is cyan while the session is up, a ghost when the probe exits 3 (gone but restorable),
-and hollow otherwise — independent of whether warden's own terminal surface is loaded. Unloaded
-tabs with a cyan or ghost dot are gathered in a collapsed **Background** section at the top of the
-sidebar. `probe_interval` sets the idle poll in seconds (default 5; `0` probes only on events such
-as tab focus or hot-reload); probes also run in quick bursts after each event, so keep the probe
-command fast. Internals: [probing.md](probing.md). Name a tool outside the system paths by
-**absolute path** — a Finder/Dock launch doesn't have your shell's exports.
+so the dot is cyan while the session is up, a ghost when the probe exits 3 (gone but restorable), and hollow otherwise — independent of whether warden's own terminal surface is loaded. Unloaded tabs with a cyan or ghost dot are gathered in a collapsed **Background** section at the top of the sidebar. `probe_interval` sets the idle poll in seconds (default 5; `0` probes only on events such as tab focus or hot-reload); probes also run in quick bursts after each event, so keep the probe command fast. Internals: [probing.md](probing.md). Name a tool outside the system paths by **absolute path** — a Finder/Dock launch doesn't have your shell's exports.
 
-A plain tab's optional `kill` and `suspend` commands end the session the dot represents: click the
-cyan dot once to arm it, then pick **☠ destroy** (runs `kill`) or **⏻ suspend** (runs `suspend`) —
-either way the command runs fire-and-forget (cwd = the tab dir) and the tab unloads. Clicking a
-ghost on an unloaded tab arms **☠** too, which discards the restorable session. The dot controls
-need `probe`; ⌘⇧K / ⌘⇧S run `kill` / `suspend` on any tab.
+A plain tab's optional `kill` and `suspend` commands end the session the dot represents: click the cyan dot once to arm it, then pick **☠ destroy** (runs `kill`) or **⏻ suspend** (runs `suspend`) — either way the command runs fire-and-forget (cwd = the tab dir) and the tab unloads. Clicking a ghost on an unloaded tab arms **☠** too, which discards the restorable session. The dot controls need `probe`; ⌘⇧K / ⌘⇧S run `kill` / `suspend` on any tab.
 
-The dot works in reverse too: when the probe reports the session **gone** on a tab whose terminal
-is still live — hollow or ghost alike — the same dot becomes a one-click **start**: warden types
-the tab's `cmd` into the existing shell, so a dead or crashed agent session restarts (or restores)
-in place — scrollback preserved, no terminal respawn.
+The dot works in reverse too: when the probe reports the session **gone** on a tab whose terminal is still live — hollow or ghost alike — the same dot becomes a one-click **start**: warden types the tab's `cmd` into the existing shell, so a dead or crashed agent session restarts (or restores) in place — scrollback preserved, no terminal respawn.
 
-Not yet built (see [`FOLLOWUPS.md`](FOLLOWUPS.md)): ad-hoc `cmd+T` / `cmd+N` tabs and windows for
-plain (non-agent) tabs.
+Not yet built (see [`FOLLOWUPS.md`](FOLLOWUPS.md)): ad-hoc `cmd+T` / `cmd+N` tabs and windows for plain (non-agent) tabs.

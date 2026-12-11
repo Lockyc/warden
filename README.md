@@ -2,42 +2,23 @@
 
 # warden
 
-[![Release](https://img.shields.io/github/v/release/lockyc/warden?sort=semver&label=release)](https://github.com/lockyc/warden/releases/latest)
-![Platform](https://img.shields.io/badge/platform-macOS-555)
-![Rust](https://img.shields.io/badge/rust-CE412B?logo=rust&logoColor=white)
-![Tauri](https://img.shields.io/badge/Tauri%20v2-24C8DB?logo=tauri&logoColor=white)
-[![License](https://img.shields.io/github/license/lockyc/warden)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/lockyc/warden?sort=semver&label=release)](https://github.com/lockyc/warden/releases/latest) ![Platform](https://img.shields.io/badge/platform-macOS-555) ![Rust](https://img.shields.io/badge/rust-CE412B?logo=rust&logoColor=white) ![Tauri](https://img.shields.io/badge/Tauri%20v2-24C8DB?logo=tauri&logoColor=white) [![License](https://img.shields.io/github/license/lockyc/warden)](LICENSE)
 
-A terminal app that keeps every project open where you left it. One TOML file declares windows —
-say, work and personal — and the project tabs inside them; warden builds itself from that file
-and reloads when you save it. A tab runs whatever you give it: a shell, a build watcher, a TUI or
-a coding agent. Coding agents get their own list per project, and an All Agents view across them,
-with a live summary of what each is doing and needs; on a Rex server (Superlogical's server-side
-terminal multiplexer) they keep running when warden quits. Without Rex, a tab is a plain terminal.
+A terminal app that keeps every project open where you left it. One TOML file declares windows — say, work and personal — and the project tabs inside them; warden builds itself from that file and reloads when you save it. A tab runs whatever you give it: a shell, a build watcher, a TUI or a coding agent. Coding agents get their own list per project, and an All Agents view across them, with a live summary of what each is doing and needs; on a Rex server (Superlogical's server-side terminal multiplexer) they keep running when warden quits. Without Rex, a tab is a plain terminal.
 
 ![Two warden windows, personal behind work. The work window: the sidebar of grouped project tabs, the planning tab's agent list (one needs you, one asleep), a Claude Code agent's plan in the main pane with the asked/doing/said summary below it, and a scratch shell column on the right](docs/screenshots/warden.png)
 
 ## Install
 
-**Download:** grab `warden-<version>-macos.zip` from the
-[latest release](https://github.com/lockyc/warden/releases/latest), unzip, and move `warden.app`
-to `/Applications`. Releases are signed and notarized, and run natively on Apple Silicon and
-Intel.
+**Download:** grab `warden-<version>-macos.zip` from the [latest release](https://github.com/lockyc/warden/releases/latest), unzip, and move `warden.app` to `/Applications`. Releases are signed and notarized, and run natively on Apple Silicon and Intel.
 
-**Or build from source** (needs the Xcode Command Line Tools and a Rust toolchain from
-[rustup](https://rustup.rs); the installer adds the Tauri CLI). The installer keeps its source
-clone in `~/.warden`, installs `/Applications/warden.app`, seeds
-`~/.config/warden/config.toml` and copies the agent hook to `~/.local/share/warden/agent-hooks/`;
-re-run it to update:
+**Or build from source** (needs the Xcode Command Line Tools and a Rust toolchain from [rustup](https://rustup.rs); the installer adds the Tauri CLI). The installer keeps its source clone in `~/.warden`, installs `/Applications/warden.app`, seeds `~/.config/warden/config.toml` and copies the agent hook to `~/.local/share/warden/agent-hooks/`; re-run it to update:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/lockyc/warden/main/install.sh | bash
 ```
 
-**Agent tabs' sleep, fork and summary** need that hook wired into Claude Code. Add it to
-`~/.claude/settings.json` (and any other Claude Code profile's) under `"hooks"`; it needs `jq`.
-After each turn it also runs a short `claude -p --model haiku` digest, a paid call on your account,
-to write the summary rows; `WARDEN_DIGEST=0` in Claude Code's environment turns that off:
+**Agent tabs' sleep, fork and summary** need that hook wired into Claude Code. Add it to `~/.claude/settings.json` (and any other Claude Code profile's) under `"hooks"`; it needs `jq`. After each turn it also runs a short `claude -p --model haiku` digest, a paid call on your account, to write the summary rows; `WARDEN_DIGEST=0` in Claude Code's environment turns that off:
 
 ```json
 "SessionStart":     [{ "hooks": [{ "type": "command", "command": "~/.local/share/warden/agent-hooks/claude-hook.sh" }] }],
@@ -45,47 +26,28 @@ to write the summary rows; `WARDEN_DIGEST=0` in Claude Code's environment turns 
 "Stop":             [{ "hooks": [{ "type": "command", "command": "~/.local/share/warden/agent-hooks/claude-hook.sh" }] }]
 ```
 
-warden updates itself: on launch, every 6 hours, and from **warden ▸ Check for Updates…**, an
-*Update available* bar offers **Update & Relaunch**. Nothing installs without your approval, and
-each update's signature is checked first.
+warden updates itself: on launch, every 6 hours, and from **warden ▸ Check for Updates…**, an *Update available* bar offers **Update & Relaunch**. Nothing installs without your approval, and each update's signature is checked first.
 
 ## Features
 
 Each in full, with every key and shortcut: [docs/features.md](docs/features.md).
 
-- **Windows and project tabs from one file.** Each `[[window]]` is a native window with a colour
-  and title banner; each tab is a real terminal in a project's directory. Edits apply live on
-  save, and closing the last window doesn't quit warden.
-- **Project trees** — point a `[[window.root]]` at `~/Developer` and every git repo under it
-  becomes a tab, with no per-project config.
-- **Rex sessions.** With `server = "local"`, a tab's terminals live on a Rex server, so closing
-  the window or quitting warden only detaches; reopening shows the same live screen.
+- **Windows and project tabs from one file.** Each `[[window]]` is a native window with a colour and title banner; each tab is a real terminal in a project's directory. Edits apply live on save, and closing the last window doesn't quit warden.
+- **Project trees** — point a `[[window.root]]` at `~/Developer` and every git repo under it becomes a tab, with no per-project config.
+- **Rex sessions.** With `server = "local"`, a tab's terminals live on a Rex server, so closing the window or quitting warden only detaches; reopening shows the same live screen.
 - **Update Rex Server.** Tab ▸ Update Rex Server is enabled when Rex.app carries a newer server than the one running: it sleeps your agents, restarts the server on Rex.app's build and wakes them. It names any agent mid-turn as interrupted and asks first; cancel, and everything stays on the old server.
-- **Agent tabs.** A Rex tab lists its coding agents beside the main pane, with a summary of what
-  the selected one is about, has covered so far, was asked, needs from you and last did. Agents sleep and wake with their
-  conversation (asleep ones gather in an Asleep group at the top until they wake, and ones whose prompt cache has gone cold in a Cold Cache group below it), fork into a separate branch, and badge the tab when they need you.
-- **All Agents** — one row at the top of the sidebar (`agents_tab = true`) lists every awake agent
-  across your open windows' Rex projects, grouped by project, and shows the one you select in place,
-  with its project's scratch column beside it.
-  Each project's **+** opens a new agent there.
-- **Splits** — a second pane beside a tab's terminal, declared in the config or added with **⌘D**;
-  on a Rex tab, a column of scratch shells.
-- **Pop out** a whole tab (**⌘⇧O**) into its own window — terminals, agents and scratch column,
-  with scrollback and processes intact.
-- **Session dots for plain tabs** — a `probe` command (say, `tmux has-session -t {title}`) shows
-  whether a tab's session is running, restorable or gone, and the dot restarts it in place.
-- **Clickable links**, screened first: ⌘-click opens web and mail links, asks before a custom
-  scheme, and refuses anything that could run code.
-- **Notifications** — a background plain tab or scratch pane that rings the bell or sends a desktop
-  notification gets an amber badge, kept across a restart until you look at the tab, and, for a
-  notification, a macOS banner; an agent tab leaves that to its agent list.
-- **Sidebar search** (**⌘⇧F**), a collapsible sidebar (**⌃⌘S**), and **⌘1–⌘9** to jump between
-  tabs.
+- **Agent tabs.** A Rex tab lists its coding agents beside the main pane, with a summary of what the selected one is about, has covered so far, was asked, needs from you and last did. Agents sleep and wake with their conversation (asleep ones gather in an Asleep group at the top until they wake, and ones whose prompt cache has gone cold in a Cold Cache group below it), fork into a separate branch, and badge the tab when they need you.
+- **All Agents** — one row at the top of the sidebar (`agents_tab = true`) lists every awake agent across your open windows' Rex projects, grouped by project, and shows the one you select in place, with its project's scratch column beside it. Each project's **+** opens a new agent there.
+- **Splits** — a second pane beside a tab's terminal, declared in the config or added with **⌘D**; on a Rex tab, a column of scratch shells.
+- **Pop out** a whole tab (**⌘⇧O**) into its own window — terminals, agents and scratch column, with scrollback and processes intact.
+- **Session dots for plain tabs** — a `probe` command (say, `tmux has-session -t {title}`) shows whether a tab's session is running, restorable or gone, and the dot restarts it in place.
+- **Clickable links**, screened first: ⌘-click opens web and mail links, asks before a custom scheme, and refuses anything that could run code.
+- **Notifications** — a background plain tab or scratch pane that rings the bell or sends a desktop notification gets an amber badge, kept across a restart until you look at the tab, and, for a notification, a macOS banner; an agent tab leaves that to its agent list.
+- **Sidebar search** (**⌘⇧F**), a collapsible sidebar (**⌃⌘S**), and **⌘1–⌘9** to jump between tabs.
 
 ## Configuration
 
-`~/.config/warden/config.toml` (override with `WARDEN_CONFIG`). Full schema, validation rules and
-resolution semantics: [docs/config.md](docs/config.md).
+`~/.config/warden/config.toml` (override with `WARDEN_CONFIG`). Full schema, validation rules and resolution semantics: [docs/config.md](docs/config.md).
 
 ```toml
 shell = "fish -l"            # global default shell
@@ -197,14 +159,11 @@ cmd    = "claude"            # the agent each tab starts (+ New tab starts anoth
 
 Three rules the tables can't carry. **`cmd` is typed *into* the shell, not exec'd** — so a shell function or alias resolves, and you drop back to a live prompt when it exits. **The cascading keys resolve nearest-level-wins** — a tab's value beats its window's, which beats the global one, with `""` opting a level out of an inherited value (`cmd = ""` gives you a bare shell under a global `cmd`); projects discovered under a `[[window.root]]` have no tab level of their own, so the root takes the tab's place (root, then window, then global), unless a `[[window.root.tab]]` names the project (that, then root, window, global). `split` cascades per key — a tab table that sets only `size` keeps the window's `side` and `cmd` — and `split = false` is its `""`. And **grouping is cosmetic** — `[[window.group]]` only sections the sidebar; loose `[[window.tab]]`s appear first in a headerless section.
 
-Everything above hot-reloads on save, except `auto_update` and `notify_debug` (read at launch).
-`warden validate [path]` prints the resolved windows and tabs with any warnings, and
-`warden fmt [--check] [path]` rewrites a config in house style.
+Everything above hot-reloads on save, except `auto_update` and `notify_debug` (read at launch). `warden validate [path]` prints the resolved windows and tabs with any warnings, and `warden fmt [--check] [path]` rewrites a config in house style.
 
 ## Limits
 
-Rex is an invite-only beta, and remote Rex servers are untested. Ad-hoc ⌘T / ⌘N tabs and
-windows for plain (non-agent) tabs aren't built. All tracked in [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md).
+Rex is an invite-only beta, and remote Rex servers are untested. Ad-hoc ⌘T / ⌘N tabs and windows for plain (non-agent) tabs aren't built. All tracked in [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md).
 
 ## Status
 
@@ -212,12 +171,7 @@ In use, `0.x`. What's next: [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md).
 
 ## Related
 
-warden's siblings share its sidebar, config and app shell:
-[curator](https://github.com/lockyc/curator) — browser tabs,
-[lector](https://github.com/lockyc/lector) — local doc sites,
-[flotilla](https://github.com/lockyc/flotilla) — document workspaces.
-Its terminals are [libghostty](https://github.com/ghostty-org/ghostty), built by
-[libghostty-build](https://github.com/lockyc/libghostty-build).
+warden's siblings share its sidebar, config and app shell: [curator](https://github.com/lockyc/curator) — browser tabs, [lector](https://github.com/lockyc/lector) — local doc sites, [flotilla](https://github.com/lockyc/flotilla) — document workspaces. Its terminals are [libghostty](https://github.com/ghostty-org/ghostty), built by [libghostty-build](https://github.com/lockyc/libghostty-build).
 
 ## Development
 
@@ -231,20 +185,10 @@ just gate         # the full pre-merge gate
 just install      # build, install to /Applications, and relaunch
 ```
 
-`examples/config.toml` points at the mock project tree in
-[`examples/projects/`](examples/projects/README.md). A source build is ad-hoc signed; `just install`
-re-signs it with your *Developer ID Application* certificate when one is in your keychain, which
-on macOS 26 avoids slow command launches. Crate layout, branch model and release process:
-[CLAUDE.md](CLAUDE.md).
+`examples/config.toml` points at the mock project tree in [`examples/projects/`](examples/projects/README.md). A source build is ad-hoc signed; `just install` re-signs it with your *Developer ID Application* certificate when one is in your keychain, which on macOS 26 avoids slow command launches. Crate layout, branch model and release process: [CLAUDE.md](CLAUDE.md).
 
 ## License
 
 MIT — see [LICENSE](LICENSE).
 
-The vendored libghostty binaries (`crates/warden-app/vendor/`, and libghostty-vt in
-`crates/warden-relay/vendor/`) are [Ghostty](https://github.com/ghostty-org/ghostty) compiled from
-an unmodified, pinned upstream commit by
-[`lockyc/libghostty-build`](https://github.com/lockyc/libghostty-build) and distributed under
-Ghostty's MIT license; see
-[`crates/warden-app/vendor/LICENSE-ghostty`](crates/warden-app/vendor/LICENSE-ghostty) and
-[`PROVENANCE.md`](crates/warden-app/vendor/PROVENANCE.md) in that directory.
+The vendored libghostty binaries (`crates/warden-app/vendor/`, and libghostty-vt in `crates/warden-relay/vendor/`) are [Ghostty](https://github.com/ghostty-org/ghostty) compiled from an unmodified, pinned upstream commit by [`lockyc/libghostty-build`](https://github.com/lockyc/libghostty-build) and distributed under Ghostty's MIT license; see [`crates/warden-app/vendor/LICENSE-ghostty`](crates/warden-app/vendor/LICENSE-ghostty) and [`PROVENANCE.md`](crates/warden-app/vendor/PROVENANCE.md) in that directory.
