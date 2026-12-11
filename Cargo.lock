@@ -3534,8 +3534,8 @@ dependencies = [
 
 [[package]]
 name = "shell-core"
-version = "0.7.0"
-source = "git+https://github.com/Lockyc/shell-core?rev=a4e9541e93157539cf2fd63f28422629fbb86134#a4e9541e93157539cf2fd63f28422629fbb86134"
+version = "0.8.0"
+source = "git+https://github.com/Lockyc/shell-core?rev=497ab1fe549cebfd99d881b7480e3a8339178523#497ab1fe549cebfd99d881b7480e3a8339178523"
 dependencies = [
  "block2",
  "getrandom 0.2.17",

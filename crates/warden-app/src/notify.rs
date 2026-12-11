@@ -38,9 +38,8 @@ fn notify_debug_log() -> std::path::PathBuf {
 }
 
 /// Append a line to the trace log — a no-op unless `notify_debug` is enabled. Best-effort: a failed
-/// open is silently ignored (diagnostics must never affect the notification path). Also the sink
-/// for shell-core's trace lines, its banner steps among them (`shell_core::set_trace`); with
-/// `notify_debug` off none is set, and shell-core's failures go to stderr.
+/// open is silently ignored (diagnostics must never affect the notification path). shell-core's
+/// trace lines reach it too ([`init`]).
 fn dbglog(msg: &str) {
     if !NOTIFY_DEBUG.load(Ordering::Relaxed) {
         return;
@@ -105,9 +104,13 @@ pub fn focus_tab(app: &AppHandle, label: &str, id: &str, agent: Option<&str>) {
 /// restart).
 pub fn init(app: AppHandle, debug: bool) {
     NOTIFY_DEBUG.store(debug, Ordering::Relaxed);
-    if debug {
-        shell_core::set_trace(dbglog);
-    }
+    // shell-core's failures always reach warden's persisted log (an installed app's stderr goes
+    // nowhere); the banner's routine steps join them, and the trace file, only with notify_debug.
+    shell_core::set_trace(|msg| {
+        log::warn!("shell-core: {msg}");
+        dbglog(msg);
+    });
+    banner::trace_steps(debug);
     banner::init(&app, focus_window_tab);
     // The sink is the single entry point for every surface signal, so it fans out by kind: a dead
     // child is a *tab-state* change (unload to cold), not an attention signal, so it goes to the
