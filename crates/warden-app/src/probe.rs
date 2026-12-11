@@ -437,7 +437,7 @@ pub fn substitute(cmd: &str) -> String {
 
 /// `sh -c cmd` for tab `dir`/`title`, as every probe, kill and suspend runs: tokens rewritten by
 /// [`substitute`] and their values passed out of band in [`DIR_VAR`]/[`TITLE_VAR`], cwd = `dir`,
-/// stdout/stderr discarded.
+/// stdout/stderr discarded (an end command keeps its stderr, [`run_end`]).
 fn tab_command(cmd: &str, dir: &Path, title: &str) -> Command {
     let mut command = Command::new("sh");
     command
@@ -484,7 +484,18 @@ enum Outcome {
 /// bad path inside the command is `sh`'s exit 127 (126: not executable), logged once per
 /// command and dir ([`warn_unrunnable`]) since it recurs every pass.
 fn run_bounded(cmd: &str, dir: &Path, title: &str, timeout: Duration) -> Outcome {
-    let outcome = run_bounded_inner(cmd, dir, title, timeout);
+    run_bounded_with(cmd, dir, title, timeout, Stdio::null())
+}
+
+/// [`run_bounded`], with the command's stderr sent to `stderr`.
+fn run_bounded_with(
+    cmd: &str,
+    dir: &Path,
+    title: &str,
+    timeout: Duration,
+    stderr: Stdio,
+) -> Outcome {
+    let outcome = run_bounded_inner(cmd, dir, title, timeout, stderr);
     if let Outcome::Exited(Some(code @ (126 | 127))) = outcome {
         warn_unrunnable(cmd, dir, code);
     }
@@ -506,8 +517,14 @@ fn warn_unrunnable(cmd: &str, dir: &Path, code: i32) {
     }
 }
 
-fn run_bounded_inner(cmd: &str, dir: &Path, title: &str, timeout: Duration) -> Outcome {
-    let mut child = match tab_command(cmd, dir, title).spawn() {
+fn run_bounded_inner(
+    cmd: &str,
+    dir: &Path,
+    title: &str,
+    timeout: Duration,
+    stderr: Stdio,
+) -> Outcome {
+    let mut child = match tab_command(cmd, dir, title).stderr(stderr).spawn() {
         Ok(child) => child,
         Err(e) => {
             log::warn!("{cmd:?} failed to spawn in {dir:?}: {e}");
@@ -554,11 +571,36 @@ pub fn run_probe(cmd: &str, dir: &Path, title: &str) -> Presence {
 /// Run a tab's `kill`/`suspend` command `cmd` (see [`tab_command`]) to completion, bounded by
 /// [`END_TIMEOUT`] rather than [`PROBE_TIMEOUT`]: it runs once, on its own thread, holding no pool
 /// slot, and a graceful teardown (an agent saving state) may legitimately take longer than a probe.
-/// The exit code is ignored — warden has no response to a failed end; a timeout is logged, since
-/// it leaves the session half torn down.
+/// warden has no response to a failed end, so a failure is logged, with the last line the command
+/// wrote to stderr: a non-zero exit, a signal, or a timeout (the session is left half torn down).
 pub fn run_end(cmd: &str, dir: &Path, title: &str) {
-    if let Outcome::TimedOut = run_bounded(cmd, dir, title, END_TIMEOUT) {
-        log::warn!("{cmd:?} in {dir:?} still running after {END_TIMEOUT:?}; killed");
+    // A file, never a pipe: a pipe nobody reads until the exit fills and stalls the command.
+    static SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let err_path = std::env::temp_dir().join(format!(
+        "warden-end-{}-{}.err",
+        std::process::id(),
+        SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+    ));
+    let stderr = std::fs::File::create(&err_path).map_or_else(|_| Stdio::null(), Stdio::from);
+    let outcome = run_bounded_with(cmd, dir, title, END_TIMEOUT, stderr);
+    let said = std::fs::read_to_string(&err_path)
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .rev()
+                .find(|l| !l.trim().is_empty())
+                .map(str::to_owned)
+        })
+        .map(|l| format!(": {l}"))
+        .unwrap_or_default();
+    let _ = std::fs::remove_file(&err_path);
+    match outcome {
+        Outcome::TimedOut => {
+            log::warn!("{cmd:?} in {dir:?} still running after {END_TIMEOUT:?}; killed{said}")
+        }
+        Outcome::Exited(Some(0)) | Outcome::SpawnFailed => {}
+        Outcome::Exited(Some(code)) => log::warn!("{cmd:?} in {dir:?} exited {code}{said}"),
+        Outcome::Exited(None) => log::warn!("{cmd:?} in {dir:?} was ended by a signal{said}"),
     }
 }
 
