@@ -438,6 +438,10 @@
       .a-well .a-group.apart-head .a-count { margin-left: 2px; }
       .a-well .a-row.k { --a-pad: 6px; }
       .a-well .a-row:not(.sel):hover { background: #2a313b; }
+      /* A named group's rows inside a well: its name and a rule, its rows on a rail. */
+      .a-wgroup { display: flex; align-items: center; gap: 6px; padding: 8px 6px 3px; color: #9aa4b2;
+        font-size: 0.78em; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; cursor: default; }
+      .a-wgroup .a-count { color: #6b7280; font-weight: 400; margin-left: 2px; }
       /* A named group: its header a rule across the list, its tabs on a rail below it. */
       .a-group.named { padding: 12px 6px 4px; color: #c3ccd8; font-size: 0.85em; letter-spacing: 0.04em;
         text-transform: uppercase; }
@@ -574,7 +578,7 @@
       #agents.narrow .a-gname, #agents.narrow .a-group .a-caret, #agents.narrow .a-empty,
       #agents.narrow .a-newdrop, #agents.narrow .a-fork-caret, #agents.narrow .a-forks { display: none; }
       #agents.narrow .a-row.nested { box-shadow: inset 2px 0 0 var(--fork); }
-      #agents.narrow .a-guide { display: none; }
+      #agents.narrow .a-guide, #agents.narrow .a-wgroup { display: none; }
       #agents.narrow .a-group { justify-content: center; padding: 6px 4px 2px;
         border-top: 1px solid #313640; margin: 4px 4px 0; }
       #agents.narrow .a-group .cc-attention { margin: 0; }
@@ -2096,14 +2100,28 @@
         if (agentControls.armed !== null && !ids.has(agentControls.armed)) agentControls.disarm();
         // Asleep rows with nothing awake under them sit in the Asleep group at the top, flat, and
         // cold-cache rows with nothing warm under them in the Cold Cache group below it; each goes
-        // back to its own place when it wakes or warms.
+        // back to its own place when it wakes or warms. Inside a well, ungrouped rows come first,
+        // then each named group's under its name, in the list's group order.
         const apart = (rows, name, folded) => {
           if (!rows.length) return;
           const well = agentEl("div", "a-well");
           well.classList.toggle("folded", folded.has(tab));
           well.append(apartHeader(tab, name, rows.length, folded));
           if (!folded.has(tab)) {
-            rows.forEach((r) => well.append(...agentRow(tab, dto, { ...r, depth: 0, forks: 0, folded: false }, true, true)));
+            const flat = (r) => agentRow(tab, dto, { ...r, depth: 0, forks: 0, folded: false }, true, true);
+            rows.filter((r) => !r.group).forEach((r) => well.append(...flat(r)));
+            const named = [...dto.groups.map((g) => g.name), ...new Set(rows.map((r) => r.group))];
+            [...new Set(named)].filter(Boolean).forEach((g) => {
+              const members = rows.filter((r) => r.group === g);
+              if (!members.length) return;
+              const head = agentEl("div", "a-wgroup");
+              head.title = `In ${g}`;
+              head.append(agentEl("span", "a-gname", g), agentEl("span", "a-count", String(members.length)),
+                agentEl("span", "a-rule"));
+              const body = agentEl("div", "a-grows");
+              members.forEach((r) => body.append(...flat(r)));
+              well.append(head, body);
+            });
           }
           list.append(well);
         };
