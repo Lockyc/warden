@@ -209,7 +209,8 @@ install:
     # every command run inside it. A Developer ID signature gives the bundle a real Team ID, so the
     # check attributes it and takes the cached fast-path instead of re-failing. (`release`
     # additionally notarizes for distribution; local install only needs the signature + Team ID.)
-    id="$(security find-identity -p codesigning -v 2>/dev/null | awk -F'"' '/Developer ID Application/{print $2; exit}')"
+    # awk reads every line: an early exit can SIGPIPE security and fail the pipe under pipefail.
+    id="$(security find-identity -p codesigning -v 2>/dev/null | awk -F'"' '/Developer ID Application/&&!f{print $2;f=1}' || true)"
     if [ -n "$id" ]; then
       codesign --force --deep --options runtime --timestamp=none --sign "$id" /Applications/warden.app
       echo "✓ signed: $id"
