@@ -17,6 +17,9 @@ research:
     - name: Hashimoto's and Superlogical's X posts
       check: curl -A <browser UA> https://api.fxtwitter.com/2/profile/<mitchellh|superlogical>/statuses (one post, quote included, at /status/<id>)
       note: >-
+        Since 12-12 the profile route answers 404 for every account, with or without the /2
+        prefix and on api.fixupx.com too; /2/status/<id> still works, so a post linked from
+        elsewhere stays readable.
         The maintainer blocks X at DNS, deliberately, so x.com, pbs.twimg.com and d.fxtwitter.com
         answer with a certificate mismatch; don't route around it. X is the primary channel. The
         hachyderm.io API (browser user-agent, /api/v1/accounts/lookup?acct=mitchellh) is only a
@@ -326,6 +329,13 @@ Treat all of the above as design intent, not a shipped contract — nothing exis
 
     There's no new security advisory, no tag after `vt-1.0.2` and no app release after v1.4.0. warden revendored both libraries to main `e92100b` the same day.
   - Nothing new on OSC 7501 or 7577 from tmux (3.8 is the latest tag; #5713 stays closed), Claude Code (2.1.337) or Codex (`0.176.0-alpha.32`).
+- **2026-12-12**: libghostty-vt 1.1.0, an `embedded.zig` change, and Zellij's public position on Rex. Nothing moves the unlock. There's no devlog post, YouTube upload or new GitHub repo. The docs have 41 pages (new: Device Policy, Adopt Rex at Work, a post-quantum page), and the attach and protocol searches find nothing new.
+  - **libghostty-vt 1.1.0** (tag `vt-1.1.0`, 12-10; Hashimoto on Mastodon: "a nice, ABI compatible release"). The minor bump is for win32-input-mode key encoding (`GHOSTTY_KEY_ENCODER_OPT_WIN32_INPUT`, mode 9001, `ghostty_key_event_set_win32`). Also new: `GHOSTTY_TERMINAL_DATA_MOUSE_SHIFT_CAPTURE` and `…_MODIFY_OTHER_KEYS_STATE_2`. The HTML formatter now links only http, https, mailto and file OSC 8 URIs. Fixes: resize, IL/DL and scrolling crashes on pages with many graphemes or hyperlinks (#15570, #15562), an out-of-bounds read on a crafted snapshot's long hyperlink URI (#15561), and restored snapshots losing grapheme clusters on a full page (#15569). The snapshot format gains mode bit 43 (`win32_input`) out of the reserved bits. warden-relay's hand-written `vt.rs` declarations hold within `vt-1.x`.
+  - **Ghostty main is 62 commits past warden's `e92100b`.** `ghostty.h` is unchanged; only the `vt/` headers changed. `embedded.zig` changed once: #15518 accepts a working directory the user can search but not read, checked with `faccessat` as `chdir` does. warden passes each tab's `dir` as `working_directory` (`surface/ghostty.rs`), so a tab in such a directory opens there after the next revendor. Other fixes that reach warden's embed: #15568 (a spawned shell no longer inherits fds above stderr) and #15442 (a partly written cell is cleared before reflow retries it). There's no new security advisory and no app release after v1.4.0.
+  - **Rex** (Server & CLI `1.0.2-preview.2` 12-07 and `.3` 12-10, Mac `1.0.1-preview.2` 12-08). Nothing changes the wire protocol, the data stream or the event shapes. A device policy (`/etc/rex/device-policy.jsonc`, a macOS configuration profile or the Windows registry) lets an administrator turn off Tailscale, plain TCP listeners or all remote access, shown by `rex server device-policy`. Program Resume now reruns the same file a program's name resolved to at its first start, so a prompt hook that changes PATH can't swap the program. The server moved to libghostty-vt 1.1.0. The Mac app's embedded server no longer allows `https://rex.superlogical.com` as a web client origin by default. When Autobalance evens out a split that asked for its own ratio, the Mac app now says how to keep the ratio (the 11-10 report; warden's `rex/column.rs` is unaffected).
+  - **Zellij's position on Rex** (zellij.dev, Aram Drevekenin, 12-08). It calls Rex closed-source and venture-backed with no stated business plan, and argues it offers no capability Zellij lacks. It praises OSC 7501: Zellij "has adopted it fully and built its attention inbox around it". Other press: Rands in Repose ("Not where, but who", 12-08) and a MindStudio explainer (12-09). A community file finder, `rex-bones`, is on Show HN (12-10).
+  - **tmux 3.8a** is a bug-fix release with no OSC 7501 change, and master since 12-07 is Unicode and pane-visibility work. Nothing on OSC 7501 or 7577 from Claude Code (2.1.346) or Codex (0.177.1).
+  - **Discord feedback** (community MCP, since 12-07): nothing touching `data.connect`, the protocol, program status, resume or endpoints. The new reports are Windows input, iOS and typing-lag fixes.
 
 ## What this changes here
 
