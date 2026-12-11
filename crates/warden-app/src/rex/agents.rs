@@ -248,6 +248,43 @@ impl AgentStore {
         true
     }
 
+    /// Rename `project`'s group `from` to `to` (trimmed), in place, with every record in it,
+    /// closed ones too. Refused for a blank name, a name another of the project's groups holds,
+    /// or an unknown group.
+    pub fn rename_group(&mut self, project: &str, from: &str, to: &str) -> Result<(), String> {
+        let to = to.trim();
+        if to.is_empty() {
+            return Err("a group needs a name".to_owned());
+        }
+        if to == from {
+            return Ok(());
+        }
+        if self
+            .groups
+            .iter()
+            .any(|g| g.project == project && g.name == to)
+        {
+            return Err(format!("there's already a group called {to}"));
+        }
+        let Some(g) = self
+            .groups
+            .iter_mut()
+            .find(|g| g.project == project && g.name == from)
+        else {
+            return Err("that group is gone".to_owned());
+        };
+        g.name = to.to_owned();
+        for r in self
+            .records
+            .iter_mut()
+            .filter(|r| r.project == project && r.group.as_deref() == Some(from))
+        {
+            r.group = Some(to.to_owned());
+        }
+        self.save();
+        Ok(())
+    }
+
     /// Number `project`'s positions in list order ([`in_list_order`]) and persist.
     fn renumber(&mut self, project: &str) {
         let mut list = in_list_order(&self.records(project), &self.groups(project));
@@ -1590,6 +1627,36 @@ mod tests {
         assert!(s.move_group("p", "h", 9), "past the end: last");
         assert_eq!(s.groups("p"), ["g", "h"]);
         assert!(!s.move_group("p", "nope", 0));
+    }
+
+    #[test]
+    fn renaming_a_group_keeps_its_place_fold_and_records() {
+        let mut s = three();
+        assert!(put(&mut s, "a", Some("g"), None));
+        assert!(put(&mut s, "b", Some("h"), None));
+        let mut gone = rec("z", RecordState::Closed, None, Some("claude --resume z"));
+        gone.group = Some("g".into());
+        s.upsert(gone);
+        let mut other = rec("o", RecordState::Live, Some("o"), None);
+        other.project = "q".into();
+        other.group = Some("g".into());
+        s.upsert(other);
+        s.set_folded("p", "g", true);
+        let before = ids(&s);
+        assert_eq!(s.rename_group("p", "g", "  w  "), Ok(()));
+        assert_eq!(s.groups("p"), ["w", "h"]);
+        assert_eq!(s.folded("p"), ["w"]);
+        assert_eq!(
+            (by(&s, "a").group, by(&s, "z").group),
+            (Some("w".into()), Some("w".into()))
+        );
+        assert_eq!(s.groups("q"), ["g"], "another project's group stays");
+        assert_eq!(ids(&s), before, "positions stay");
+        assert_eq!(s.rename_group("p", "w", "w"), Ok(()));
+        assert!(s.rename_group("p", "w", " ").is_err());
+        assert!(s.rename_group("p", "w", "h").is_err());
+        assert!(s.rename_group("p", "nope", "x").is_err());
+        assert_eq!(s.groups("p"), ["w", "h"]);
     }
 
     #[test]

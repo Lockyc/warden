@@ -1593,7 +1593,7 @@
       const agentLists = new Map();
       // The list's own UI state, for one tab: whose actions are open under its row, which row is
       // being renamed, which row is naming a new group, which group's actions are open.
-      const agentUi = { tab: null, open: null, renaming: null, newGroupFor: null, groupOpen: null };
+      const agentUi = { tab: null, open: null, renaming: null, newGroupFor: null, groupOpen: null, groupRenaming: null };
       // A row's dots and its ☠ Close / ⏻ Sleep confirm: chrome-core's, so they read as a project
       // row's do. It holds which row is armed.
       const agentControls = new ChromeRowControls({
@@ -2083,7 +2083,7 @@
         add.disabled = !!noNew;
         add.title = noNew || add.dataset.title;
         if (agentUi.tab !== tab) {
-          Object.assign(agentUi, { tab, open: null, renaming: null, newGroupFor: null, groupOpen: null });
+          Object.assign(agentUi, { tab, open: null, renaming: null, newGroupFor: null, groupOpen: null, groupRenaming: null });
           agentControls.disarm();
         }
         const ids = new Set(dto.rows.map((r) => r.id));
@@ -2091,6 +2091,7 @@
           if (agentUi[k] !== null && !ids.has(agentUi[k])) agentUi[k] = null;
         }
         if (!dto.groups.some((g) => g.name === agentUi.groupOpen)) agentUi.groupOpen = null;
+        if (!dto.groups.some((g) => g.name === agentUi.groupRenaming)) agentUi.groupRenaming = null;
         // The armed agent went (closed elsewhere, or by its own exit): nothing left to confirm.
         if (agentControls.armed !== null && !ids.has(agentControls.armed)) agentControls.disarm();
         // Asleep rows with nothing awake under them sit in the Asleep group at the top, flat, and
@@ -2171,7 +2172,8 @@
       // the gesture's own end repaints from the newest DTO. A working agent re-sends the list on
       // every status change, so without the hold a rename could not be typed.
       function refreshAgents() {
-        const busy = (drag && drag.moved) || agentUi.renaming !== null || agentUi.newGroupFor !== null;
+        const busy = (drag && drag.moved) || agentUi.renaming !== null || agentUi.newGroupFor !== null
+          || agentUi.groupRenaming !== null;
         if (!busy || agentUi.tab !== agentsTab()) renderAgents();
       }
 
@@ -2368,7 +2370,15 @@
         h.classList.toggle("amber", g.folded && g.amber);
         h.dataset.group = g.name;
         h.title = g.name;
-        h.append(agentCaret(!g.folded), agentEl("span", "a-gname", g.name),
+        let gname = agentEl("span", "a-gname", g.name);
+        if (agentUi.groupRenaming === g.name) {
+          const stop = () => { agentUi.groupRenaming = null; renderAgents(); };
+          gname = textInput("a-rename", g.name, "Group name", (name) => {
+            stop();
+            if (name && name !== g.name) agentCall("agent_group_rename", { tabId: tab, group: g.name, name });
+          }, stop);
+        }
+        h.append(agentCaret(!g.folded), gname,
           agentEl("span", "a-count", String(n)), agentEl("span", "a-rule"));
         if (g.folded && g.amber) h.append(agentControls.attention(true));
         const add = agentButton("", () => agentCall("agent_new", { tabId: tab, group: g.name }), "a-gadd");
@@ -2377,7 +2387,7 @@
         add.setAttribute("aria-label", add.title);
         const more = agentButton("⋯", () => toggleGroupActions(g.name), "a-more");
         more.classList.toggle("on", agentUi.groupOpen === g.name);
-        more.title = "Remove group";
+        more.title = "Rename or remove group";
         h.append(add, more);
         h.addEventListener("mousedown", (e) => groupMouseDown(e, tab, g, h));
         h.addEventListener("contextmenu", (e) => {
@@ -2400,7 +2410,12 @@
           agentUi.groupOpen = null;
           agentCall("agent_group_remove", { tabId: tab, group: g.name });
         });
-        btns.append(remove);
+        const rename = agentButton("Rename", () => {
+          agentUi.groupOpen = null;
+          agentUi.groupRenaming = g.name;
+          renderAgents();
+        });
+        btns.append(rename, remove);
         box.append(btns);
         if (held) box.append(agentEl("div", "a-reason", `Its ${held === 1 ? "tab becomes" : held + " tabs become"} ungrouped`));
         return box;

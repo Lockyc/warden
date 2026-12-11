@@ -2313,6 +2313,24 @@ fn agent_group_move(
     })
 }
 
+/// Rename tab `tab_id`'s agent group `group` to `name`, keeping its place, fold and tabs.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn agent_group_rename(
+    window: tauri::WebviewWindow,
+    tab_id: String,
+    group: String,
+    name: String,
+) -> Result<(), String> {
+    use tauri::Manager;
+    let mut refused = None;
+    rex::lifecycle::edit(window.app_handle(), &tab_id, |s| {
+        refused = s.rename_group(&tab_id, &group, &name).err();
+        true
+    })?;
+    refused.map_or(Ok(()), |e| Err(format!("Couldn't rename the group: {e}")))
+}
+
 /// Remove tab `tab_id`'s agent group `group`; its tabs become ungrouped. A group already gone
 /// is done.
 #[cfg(target_os = "macos")]
@@ -3473,6 +3491,7 @@ fn main() {
             agent_rename,
             agent_group,
             agent_group_remove,
+            agent_group_rename,
             agent_group_move,
             agent_reorder,
             agent_fold,
