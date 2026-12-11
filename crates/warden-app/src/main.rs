@@ -130,6 +130,25 @@ const AGENT_NEXT_TITLE: &str = "Next Agent Tab";
 const AGENT_MOVE_UP_TITLE: &str = "Move Agent Tab Up";
 const AGENT_MOVE_DOWN_TITLE: &str = "Move Agent Tab Down";
 const AGENT_FORK_TITLE: &str = "Fork Agent Tab";
+const REOPEN_TITLE: &str = "Reopen Last Closed";
+const PANE_LEFT_TITLE: &str = "Focus Left Pane";
+const PANE_RIGHT_TITLE: &str = "Focus Right Pane";
+
+/// Why the agent items can't act on the focused tab: it runs no agents.
+const NO_AGENTS: &str = "this tab runs no agents";
+/// Why Previous / Next Agent Tab can't act: the selected agent is first or last.
+const FIRST_AGENT: &str = "already the first agent";
+const LAST_AGENT: &str = "already the last agent";
+/// Why Move Agent Tab Up / Down can't act: the selected agent is at the top or bottom.
+const TOP_AGENT: &str = "already at the top";
+const BOTTOM_AGENT: &str = "already at the bottom";
+/// Why Reopen Last Closed can't act.
+const NOTHING_TO_REOPEN: &str = "nothing to reopen";
+/// Why Focus Left / Right Pane can't act.
+const NO_PANE_LEFT: &str = "no pane to the left";
+const NO_PANE_RIGHT: &str = "no pane to the right";
+/// Why New Scratch Tab can't act.
+const NO_SCRATCH: &str = "this tab has no scratch column";
 
 /// Why Suspend / Terminate Session can't act in the focused window, if they can't: both run
 /// through the sidebar row's confirm, which a pop-out has none of.
@@ -369,11 +388,13 @@ fn focused_scratch_column(app: &tauri::AppHandle) -> Option<(String, String)> {
     Some((label, tab))
 }
 
-/// What the focused window's active tab offers the agent menu items: `(label, tab, sleep,
-/// reopen)` when it holds agent tabs — its selected agent tab can sleep, it has a closed one to
-/// reopen — else `None`.
+/// What the focused window's active tab offers the agent menu items, `None` unless it holds agent
+/// tabs: `(label, tab, sleep_why, reopen)`. `sleep_why` is why its selected agent tab can't sleep,
+/// `None` when it can. `reopen` is that it has a closed one to reopen.
 #[cfg(target_os = "macos")]
-fn focused_agent_tab(app: &tauri::AppHandle) -> Option<(String, String, bool, bool)> {
+fn focused_agent_tab(
+    app: &tauri::AppHandle,
+) -> Option<(String, String, Option<&'static str>, bool)> {
     use tauri::Manager;
     let label = focused_label(app)?;
     let tab = {
@@ -491,52 +512,98 @@ pub(crate) fn sync_agent_menu(app: &tauri::AppHandle) {
     // waiting on this lock.
     let items = menu.0.lock().unwrap_or_else(|e| e.into_inner()).clone();
     if let Some(i) = items {
-        let set = |item: &tauri::menu::MenuItem<tauri::Wry>, title: &str, on: bool, why| {
-            let (enabled, text) = item_state(title, on, why);
-            let _ = item.set_enabled(enabled);
-            let _ = item.set_text(text);
-        };
+        let set =
+            |item: &tauri::menu::MenuItem<tauri::Wry>, title: &str, on: bool, why: Option<&str>| {
+                let (enabled, text) = item_state(title, on, why);
+                let _ = item.set_enabled(enabled);
+                let _ = item.set_text(text);
+            };
         let _ = i.split.set_enabled(!matches!(split, Some(Err(_))));
         let _ = i.split.set_text(match &split {
             Some(Ok(kind)) => pane_menu::split_title(*kind).to_owned(),
             Some(Err(why)) => format!("{SPLIT_TITLE} ({why})"),
             None => SPLIT_TITLE.to_owned(),
         });
-        set(&i.new, AGENT_NEW_TITLE, agent.is_some(), agent_why);
-        let sleep = agent.as_ref().is_some_and(|a| a.2);
-        set(&i.sleep, AGENT_SLEEP_TITLE, sleep, agent_why);
-        let _ = i
-            .reopen
-            .set_enabled(agent.as_ref().is_some_and(|a| a.3) || reopen_window);
+        // Each agent item, when it can't act, says why: All Agents first, then no agents on this
+        // tab, then the item's own reason.
+        let why = |on: bool, own: &'static str| -> Option<&'static str> {
+            if on {
+                None
+            } else {
+                agent_why.or(Some(if list.is_none() { NO_AGENTS } else { own }))
+            }
+        };
+        set(
+            &i.new,
+            AGENT_NEW_TITLE,
+            agent.is_some(),
+            agent_why.or(agent.is_none().then_some(NO_AGENTS)),
+        );
+        let sleep_why = agent.as_ref().map_or(Some(NO_AGENTS), |a| a.2);
+        set(
+            &i.sleep,
+            AGENT_SLEEP_TITLE,
+            sleep_why.is_none(),
+            agent_why.or(sleep_why),
+        );
+        let reopen = agent.as_ref().is_some_and(|a| a.3) || reopen_window;
+        set(
+            &i.reopen,
+            REOPEN_TITLE,
+            reopen,
+            (!reopen).then_some(NOTHING_TO_REOPEN),
+        );
         let prev = list.is_some_and(|l| agent_step(l, Step::Prev).is_some());
         let next = list.is_some_and(|l| agent_step(l, Step::Next).is_some());
-        set(&i.prev[0], AGENT_PREV_TITLE, prev, agent_why);
-        set(&i.next[0], AGENT_NEXT_TITLE, next, agent_why);
+        set(&i.prev[0], AGENT_PREV_TITLE, prev, why(prev, FIRST_AGENT));
+        set(&i.next[0], AGENT_NEXT_TITLE, next, why(next, LAST_AGENT));
         // The aliases stay under their own titles: `hide_alias_items` finds them by those.
         let _ = i.prev[1].set_enabled(prev);
         let _ = i.next[1].set_enabled(next);
         let up = list.is_some_and(|l| agent_move(l, Step::Prev).is_some());
         let down = list.is_some_and(|l| agent_move(l, Step::Next).is_some());
-        set(&i.move_up, AGENT_MOVE_UP_TITLE, up, agent_why);
-        set(&i.move_down, AGENT_MOVE_DOWN_TITLE, down, agent_why);
+        set(&i.move_up, AGENT_MOVE_UP_TITLE, up, why(up, TOP_AGENT));
+        set(
+            &i.move_down,
+            AGENT_MOVE_DOWN_TITLE,
+            down,
+            why(down, BOTTOM_AGENT),
+        );
         let _ = i.close_tab.set_text(if agent_closable(app).is_some() {
             "Close Agent Tab"
         } else {
             "Close Tab"
         });
-        let fork = list.is_some_and(|l| l.rows.iter().any(|r| r.selected && r.can_fork));
-        set(&i.fork, AGENT_FORK_TITLE, fork, agent_why);
+        // The selected row's own reason, as the agent list shows it.
+        let selected = list.and_then(|l| l.rows.iter().find(|r| r.selected));
+        let fork = selected.is_some_and(|r| r.can_fork);
+        let fork_why = match selected {
+            _ if fork => None,
+            Some(r) => agent_why.or(r.fork_reason.as_deref()),
+            None => why(false, rex::lifecycle::NO_AGENT_SELECTED),
+        };
+        set(&i.fork, AGENT_FORK_TITLE, fork, fork_why);
         let pop_why = all_agents.then_some(ALL_AGENTS_POP_OUT);
         set(&i.pop_out, &i.pop_out_title, true, pop_why);
-        let _ = i.pane_left.set_enabled(pane_left);
-        let _ = i.pane_right.set_enabled(pane_right);
-        let _ = i
-            .scratch_new
-            .set_enabled(scratch && scratch_blocked.is_none());
-        let _ = i.scratch_new.set_text(match scratch_blocked {
-            Some(why) => format!("{SCRATCH_NEW_TITLE} ({why})"),
-            None => SCRATCH_NEW_TITLE.to_owned(),
-        });
+        set(
+            &i.pane_left,
+            PANE_LEFT_TITLE,
+            pane_left,
+            (!pane_left).then_some(NO_PANE_LEFT),
+        );
+        set(
+            &i.pane_right,
+            PANE_RIGHT_TITLE,
+            pane_right,
+            (!pane_right).then_some(NO_PANE_RIGHT),
+        );
+        let scratch_why = scratch_blocked.or((!scratch).then_some(NO_SCRATCH));
+        set(
+            &i.scratch_new,
+            SCRATCH_NEW_TITLE,
+            scratch_why.is_none(),
+            scratch_why,
+        );
         for (item, title) in [(&i.suspend, SUSPEND_TITLE), (&i.terminate, TERMINATE_TITLE)] {
             set(item, title, true, end_why);
         }
@@ -767,8 +834,8 @@ fn build_app_menu(
         .accelerator("Alt+Cmd+KeyW")
         .build(app)?;
     let agent_fork_item = disabled(MENU_AGENT_FORK, AGENT_FORK_TITLE, "Alt+Cmd+KeyT")?;
-    let pane_left_item = disabled(MENU_PANE_LEFT, "Focus Left Pane", "Alt+Cmd+ArrowLeft")?;
-    let pane_right_item = disabled(MENU_PANE_RIGHT, "Focus Right Pane", "Alt+Cmd+ArrowRight")?;
+    let pane_left_item = disabled(MENU_PANE_LEFT, PANE_LEFT_TITLE, "Alt+Cmd+ArrowLeft")?;
+    let pane_right_item = disabled(MENU_PANE_RIGHT, PANE_RIGHT_TITLE, "Alt+Cmd+ArrowRight")?;
     let scratch_new_item = disabled(MENU_SCRATCH_NEW, SCRATCH_NEW_TITLE, "Ctrl+Cmd+KeyT")?;
     // Sleep Server ▸ one item per server, enabled and named by `sync_server_menu`; with none, a
     // disabled line says so.
@@ -830,7 +897,7 @@ fn build_app_menu(
     // the spine's already-built Window submenu, at the top, mirroring warden's original layout
     // (reopen-last + separator, then the rest). In an agent pane with a closed agent tab ⌘⇧T
     // reopens that instead; `sync_agent_menu` enables it for either.
-    let reopen_last = MenuItemBuilder::with_id(MENU_WINDOW_REOPEN_LAST, "Reopen Last Closed")
+    let reopen_last = MenuItemBuilder::with_id(MENU_WINDOW_REOPEN_LAST, REOPEN_TITLE)
         .accelerator("Shift+Cmd+KeyT")
         .enabled(false)
         .build(app)?;

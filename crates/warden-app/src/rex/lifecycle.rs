@@ -1423,19 +1423,37 @@ pub fn emit_agents(app: &AppHandle, tab_id: &str) {
     crate::sync_agent_menu(app);
 }
 
-/// What the agent tab menu items can do for tab `tab_id`: `(sleep, reopen)` — its selected agent
-/// tab is live and can sleep; it has a closed agent tab to reopen.
-pub fn menu_actions(app: &AppHandle, tab_id: &str) -> (bool, bool) {
+/// What the agent tab menu items can do for tab `tab_id`: `(sleep_why, reopen)`. `sleep_why` is
+/// why its selected agent tab can't sleep ([`sleep_refusal`]), `None` when it can; `reopen`, that
+/// it has a closed agent tab to reopen.
+pub fn menu_actions(app: &AppHandle, tab_id: &str) -> (Option<&'static str>, bool) {
     let Some(store) = app.try_state::<Mutex<AgentStore>>() else {
-        return (false, false);
+        return (Some(NO_AGENT_SELECTED), false);
     };
     let records = lock(&store).records(tab_id);
-    let sleep = records
-        .iter()
-        .any(|r| r.selected && r.state == RecordState::Live && r.resume.is_some());
     let reopen = records.iter().any(|r| r.state == RecordState::Closed);
-    (sleep, reopen)
+    (sleep_refusal(&records), reopen)
 }
+
+/// Why Sleep Agent Tab is unavailable to `records`: none selected, the selected one already
+/// asleep, or one that never reported its resume command ([`refusal`]'s [`NO_RESUME`]).
+pub fn sleep_refusal(records: &[AgentRecord]) -> Option<&'static str> {
+    let Some(r) = records
+        .iter()
+        .find(|r| r.selected && r.state != RecordState::Closed)
+    else {
+        return Some(NO_AGENT_SELECTED);
+    };
+    if r.state == RecordState::Asleep {
+        return Some(ALREADY_ASLEEP);
+    }
+    refusal(&AgentOp::Sleep(r.id.clone()), records)
+}
+
+/// Sleep Agent Tab's reason with no agent tab selected.
+pub const NO_AGENT_SELECTED: &str = "no agent selected";
+/// Sleep Agent Tab's reason when the selected agent tab is asleep.
+pub const ALREADY_ASLEEP: &str = "this agent is asleep";
 
 /// Project `tab_id`'s list as it stands: what `warden:agents` carries, and what the chrome pulls
 /// (`agents_init`) for a tab it has no list for yet.
@@ -2934,6 +2952,28 @@ mod tests {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             std::thread::sleep(Duration::from_millis(5));
         }
+    }
+
+    /// Sleep Agent Tab's reason, as the menu shows it.
+    #[test]
+    fn sleep_refusal_names_why() {
+        use super::{sleep_refusal, ALREADY_ASLEEP, NO_AGENT_SELECTED};
+        let selected = |mut r: crate::rex::agents::AgentRecord| {
+            r.selected = true;
+            r
+        };
+        let live = record(
+            "a",
+            RecordState::Live,
+            Some("window:1"),
+            Some("claude --resume x"),
+        );
+        assert_eq!(sleep_refusal(&[live.clone()]), Some(NO_AGENT_SELECTED));
+        assert_eq!(sleep_refusal(&[selected(live)]), None);
+        let asleep = record("a", RecordState::Asleep, None, Some("claude --resume x"));
+        assert_eq!(sleep_refusal(&[selected(asleep)]), Some(ALREADY_ASLEEP));
+        let mute = record("a", RecordState::Live, Some("window:1"), None);
+        assert_eq!(sleep_refusal(&[selected(mute)]), Some(NO_RESUME));
     }
 
     #[test]
