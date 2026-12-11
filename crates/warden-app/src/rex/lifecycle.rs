@@ -2714,12 +2714,17 @@ fn attend(app: &AppHandle, block_id: &str) {
             })
         };
         if let Some((label, title)) = tab {
-            let why = match state {
-                AgentState::Blocked => "blocked",
-                AgentState::Error => "error",
-                _ => "done",
-            };
-            let body = status.and_then(|s| s.msg).unwrap_or_else(|| why.to_owned());
+            let body = status.as_ref().map_or_else(
+                || attention::banner_body(state, None, None, None),
+                |s| {
+                    attention::banner_body(
+                        state,
+                        s.msg.as_deref(),
+                        s.needs.as_deref(),
+                        s.said.as_deref(),
+                    )
+                },
+            );
             crate::notify::agent_banner(
                 &label,
                 &record.project,

@@ -49,6 +49,27 @@ pub fn unseen(state: AgentState, at: Option<&str>, seen: Option<&str>) -> Option
     }
 }
 
+/// A banner's body for a block that moved into `state`. A finish says what the agent needs from
+/// you, else what its reply did, as its row does: Claude Code's `msg` there is what its
+/// background work is running. A block that is blocked or failed says it in its `msg`.
+pub fn banner_body(
+    state: AgentState,
+    msg: Option<&str>,
+    needs: Option<&str>,
+    said: Option<&str>,
+) -> String {
+    let text = match state {
+        AgentState::Done => needs.or(said),
+        _ => msg,
+    };
+    let fallback = match state {
+        AgentState::Blocked => "blocked",
+        AgentState::Error => "error",
+        _ => "done",
+    };
+    text.unwrap_or(fallback).to_owned()
+}
+
 /// Each block's last need, for banners, and the blocks going away. A `dismissed` block's agent
 /// tab is closing or going to sleep: its program ending as its window closes reports `done` or
 /// `error` while the record still names the block, so it never needs you.
@@ -116,6 +137,23 @@ mod tests {
             None,
             "blocked has no seen"
         );
+    }
+
+    #[test]
+    fn a_finish_banners_its_need_never_its_running_work() {
+        let running = Some("Running git status");
+        assert_eq!(
+            banner_body(Done, running, Some("Pick a or b"), Some("Built it")),
+            "Pick a or b"
+        );
+        assert_eq!(banner_body(Done, running, None, Some("Built it")), "Built it");
+        assert_eq!(banner_body(Done, running, None, None), "done");
+        assert_eq!(
+            banner_body(Blocked, Some("Allow rm?"), Some("x"), None),
+            "Allow rm?"
+        );
+        assert_eq!(banner_body(Blocked, None, None, None), "blocked");
+        assert_eq!(banner_body(Error, Some("API error"), None, None), "API error");
     }
 
     #[test]
