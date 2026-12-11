@@ -8,7 +8,7 @@ use warden_config::edit::{self, At, RootAt};
 use warden_config::raw::{RawConfig, RawRoot, RawSplit, RawTab, RawWindow};
 use warden_config::resolve::{cascade_split_over, PANE_SIZE_MAX, PANE_SIZE_MIN};
 use warden_config::toml_edit::{Array, InlineTable, Value};
-use warden_config::{normalize_dir_key, Tab};
+use warden_config::{normalize_dir_key, raw_tab_dir, Tab};
 
 /// What to change about a tab's saved split.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -36,18 +36,10 @@ enum Origin<'a> {
     },
 }
 
-/// A raw `dir` as `Tab.dir` resolves it (tilde-expanded, anchored on the config's directory).
-fn resolved_dir(raw: &str, base: &Path) -> PathBuf {
-    let d = warden_config::expand_tilde(raw.trim());
-    if d.is_relative() {
-        base.join(d)
-    } else {
-        d
-    }
-}
-
-fn dir_key(raw: &str, base: &Path) -> String {
-    normalize_dir_key(&resolved_dir(raw, base))
+/// The key an id-less raw tab resolves to, by the resolver's own rule (`raw_tab_dir`): a remote
+/// tab's dir as written, a local one expanded and anchored on the config's directory.
+fn dir_key(raw: &str, servers: [Option<&str>; 3], base: &Path) -> String {
+    normalize_dir_key(&raw_tab_dir(raw, servers, base))
 }
 
 /// The dir string for a new override, in the style the root's own `dir` is written.
@@ -61,11 +53,22 @@ fn new_dir_string(root_dir: &str, project: &Path) -> String {
     project.display().to_string()
 }
 
-fn locate<'a>(window: &'a RawWindow, tab: &Tab, base: &Path) -> Result<Origin<'a>, String> {
+fn locate<'a>(
+    raw: &RawConfig,
+    window: &'a RawWindow,
+    tab: &Tab,
+    base: &Path,
+) -> Result<Origin<'a>, String> {
     let matches = |t: &RawTab| match &tab.id {
         Some(id) => t.id.as_deref().map(str::trim) == Some(id.as_str()),
         None => {
-            t.id.as_deref().is_none_or(|i| i.trim().is_empty()) && dir_key(&t.dir, base) == tab.key
+            let servers = [
+                t.server.as_deref(),
+                window.extra.server.as_deref(),
+                raw.server.as_deref(),
+            ];
+            t.id.as_deref().is_none_or(|i| i.trim().is_empty())
+                && dir_key(&t.dir, servers, base) == tab.key
         }
     };
     // The file edit addresses an id-less tab by its dir, which finds the owner array's FIRST tab
@@ -105,7 +108,11 @@ fn locate<'a>(window: &'a RawWindow, tab: &Tab, base: &Path) -> Result<Origin<'a
             named.is_some() && named.as_deref() == tab.group.as_deref()
         })
         .ok_or_else(|| format!("no config entry for tab {:?}", tab.title))?;
-    let existing_tab = root.tabs.iter().find(|t| dir_key(&t.dir, base) == tab.key);
+    // A discovered project is always local: a root with a remote server is never scanned.
+    let existing_tab = root
+        .tabs
+        .iter()
+        .find(|t| dir_key(&t.dir, [None; 3], base) == tab.key);
     Ok(Origin::Discovered {
         root,
         dir: existing_tab
@@ -141,7 +148,7 @@ pub fn write_split(
         return Ok(());
     }
     let w = raw_window(raw, window)?;
-    let origin = locate(w, tab, config.parent().unwrap_or(Path::new("")))?;
+    let origin = locate(raw, w, tab, config.parent().unwrap_or(Path::new("")))?;
     let (own, far) = levels(&origin);
     let cascade = cascade_with(raw, w, far);
 
@@ -181,7 +188,7 @@ pub fn write_pane_sizes(
         ));
     }
     let w = raw_window(raw, window)?;
-    let origin = locate(w, tab, config.parent().unwrap_or(Path::new("")))?;
+    let origin = locate(raw, w, tab, config.parent().unwrap_or(Path::new("")))?;
     let (own, _) = levels(&origin);
     let own_panes = match own {
         Some(RawSplit::On(t)) => t.panes.as_ref().is_some_and(|p| p.len() == sizes.len()),
@@ -304,7 +311,7 @@ pub fn inherited_size(
     tab: &Tab,
 ) -> Result<f64, String> {
     let w = raw_window(raw, window)?;
-    let origin = locate(w, tab, config.parent().unwrap_or(Path::new("")))?;
+    let origin = locate(raw, w, tab, config.parent().unwrap_or(Path::new("")))?;
     let (own, far) = levels(&origin);
     inherited(&cascade_with(raw, w, far), own)
 }
@@ -417,6 +424,48 @@ title = "A"
         assert!(out.contains("split = true"), "{out}");
         let c = warden_config::load(&p).unwrap().config;
         assert!(tab_titled(&c, "A").split.is_some());
+    }
+
+    /// Every tab of a resolved config finds its own entry, whatever its dir's spelling: a remote
+    /// `~` dir and a relative one (taken as written), a local `~` dir (expanded) and an id tab.
+    #[test]
+    fn every_tab_locates_its_own_entry() {
+        let toml = r##"
+[[window]]
+title = "W"
+
+[[window.tab]]
+dir = "~/proj"
+title = "Remote home"
+server = "box"
+
+[[window.tab]]
+dir = "proj"
+title = "Remote relative"
+server = "box"
+
+[[window.tab]]
+dir = "~/local"
+title = "Local home"
+
+[[window.tab]]
+id = "named"
+dir = "/tmp/a"
+title = "Named"
+"##;
+        let (_d, p) = setup(toml);
+        let raw = warden_config::raw::parse(&std::fs::read_to_string(&p).unwrap()).unwrap();
+        let cfg = warden_config::load(&p).unwrap().config;
+        let w = raw_window(&raw, "W").unwrap();
+        for tab in &cfg.windows[0].tabs {
+            match locate(&raw, w, tab, p.parent().unwrap()) {
+                Ok(Origin::Curated { raw: t, .. }) => {
+                    assert_eq!(t.title.as_deref(), Some(tab.title.as_str()))
+                }
+                Ok(_) => panic!("{} located as a discovered project", tab.title),
+                Err(e) => panic!("{}: {e}", tab.title),
+            }
+        }
     }
 
     #[test]

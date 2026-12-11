@@ -492,6 +492,20 @@ fn anchor(base: &Path, dir: PathBuf) -> PathBuf {
     }
 }
 
+/// The dir a raw tab's `dir` resolves to, under the server cascade (tab, window, global): a
+/// remote tab's is a path on the server, taken as written; a local tab's is tilde-expanded and
+/// anchored on `base`. The one rule behind `Tab.dir` and an id-less `Tab.key`, which the split
+/// writer uses to find a tab's own config entry.
+pub fn raw_tab_dir(dir: &str, servers: [Option<&str>; 3], base: &Path) -> PathBuf {
+    let dir = dir.trim();
+    let server = cascade_server(servers[0], servers[1], servers[2]);
+    if server.as_deref().is_some_and(|s| s != LOCAL_SERVER) {
+        PathBuf::from(dir)
+    } else {
+        anchor(base, config_core::expand_tilde(dir))
+    }
+}
+
 fn resolve_window(
     rp: &RawWindow,
     default_shell: &str,
@@ -625,17 +639,14 @@ fn resolve_tab(
         });
     }
     // A remote tab's `dir` is a path on the server: no tilde expansion, no existence check.
-    let server = cascade_server(
+    let servers = [
         rt.server.as_deref(),
         rp.extra.server.as_deref(),
         globals.server,
-    );
+    ];
+    let server = cascade_server(servers[0], servers[1], servers[2]);
     let remote = server.as_deref().is_some_and(|s| s != LOCAL_SERVER);
-    let dir = if remote {
-        PathBuf::from(dir_str)
-    } else {
-        anchor(globals.base, config_core::expand_tilde(dir_str))
-    };
+    let dir = raw_tab_dir(dir_str, servers, globals.base);
     if let Some(ref t) = rt.title {
         if t.trim().is_empty() {
             return Err(ResolveError::EmptyTabTitle {
