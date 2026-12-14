@@ -10,8 +10,8 @@
 # - UserPromptSubmit and Stop write OSC 7501 child records of at most 200 characters. Rex keeps
 #   each record on the block, and warden reads it from Rex. A prompt, whole, is `warden/asked`,
 #   and clears `warden/answered`; a short one (at most three words, 20 characters: "b",
-#   "yes, go") is `warden/answered` instead, beside the ask it answers; one that opens with `<`
-#   is Claude Code's own (a background task's `<task-notification>`, a command's output) and
+#   "yes, go") is `warden/answered` instead, beside the ask it answers; one that opens with `<`,
+#   other than `<paste>`, is Claude Code's own (a background task's `<task-notification>`, a command's output) and
 #   writes nothing else. Every prompt clears `warden/needs`. The reply's first line is `warden/said`,
 #   until the turn's digest (`digest`, also run on a resume) rewrites it with `warden/topic`,
 #   `warden/story`, `warden/asked` and `warden/needs`. Stop also writes `warden/background`, what is still
@@ -228,15 +228,16 @@ user_prompt() {
 	command -v jq >/dev/null 2>&1 || return 0
 	path=$(field transcript_path)
 	[ -r "$path" ] || return 0
-	jq -rn 'reduce (inputs | select(.type == "user" and .isSidechain != true and .isMeta != true
+	jq -rn "$KIND"' reduce (inputs | select(.type == "user" and .isSidechain != true and .isMeta != true
 			and .promptSource != "system" and (.message.content | type) == "string"
-			and (.message.content | startswith("<") | not))) as $l
+			and (.message.content | kind) != "skip")) as $l
 		(""; $l.promptId // $l.uuid // "")' "$path" 2>/dev/null | put warden/prompt
 }
 
-# What a prompt is: `skip` (Claude Code's own, or blank), `answer` (short) or `ask`.
+# What a prompt is: `skip` (Claude Code's own, or blank), `answer` (short) or `ask`. A prompt
+# that opens with `<paste>` is the user's own: pasted text comes wrapped in that tag.
 KIND='def kind: (gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" ")) as $p
-	| if $p == "" or ($p | startswith("<")) then "skip"
+	| if $p == "" or (($p | startswith("<")) and ($p | startswith("<paste>") | not)) then "skip"
 	elif ($p | length) <= 20 and ($p | split(" ") | length) <= 3 then "answer"
 	else "ask" end;'
 
