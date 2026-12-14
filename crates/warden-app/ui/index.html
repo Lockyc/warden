@@ -1669,6 +1669,7 @@
       const NARROW_HOLE = 700;
       const railKey = () => `agents-rail:${myLabel}`;
       let drag = null; // a row being dragged between groups (see `rowMouseDown`)
+      let agentPress = null; // { held } while a button is down in #agents (see `refreshAgents`)
       // An asleep row's click, held for `DBLCLICK_MS` (see `dragEnd`): `{ timer, tab }`.
       let pendingWake = null;
       const DBLCLICK_MS = 250;
@@ -2190,10 +2191,23 @@
       // the gesture's own end repaints from the newest DTO. A working agent re-sends the list on
       // every status change, so without the hold a rename could not be typed.
       function refreshAgents() {
+        if (agentPress && agentUi.tab === agentsTab()) return void (agentPress.held = true);
         const busy = (drag && drag.moved) || agentUi.renaming !== null || agentUi.newGroupFor !== null
           || agentUi.groupRenaming !== null;
         if (!busy || agentUi.tab !== agentsTab()) renderAgents();
       }
+      // A button down in the list holds `refreshAgents` until the release has delivered its click:
+      // a click or a middle-click's auxclick fires only when press and release land on the same
+      // row, and a repaint replaces every row. A blur, or a move with no button down, also ends it.
+      function agentPressEnd() {
+        const p = agentPress;
+        agentPress = null;
+        if (p && p.held) setTimeout(refreshAgents, 0);
+      }
+      document.getElementById("agents").addEventListener("mousedown", () => { agentPress = { held: false }; });
+      window.addEventListener("mouseup", agentPressEnd);
+      window.addEventListener("blur", agentPressEnd);
+      window.addEventListener("mousemove", (e) => { if (agentPress && e.buttons === 0) agentPressEnd(); });
 
       // `inApart`: drawn in the Asleep or Cold Cache group, where it is no drop target.
       function agentRow(tab, dto, r, grouped, inApart = false) {
