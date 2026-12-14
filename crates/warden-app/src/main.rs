@@ -2206,6 +2206,14 @@ fn agent_select(
     rex::lifecycle::select(window.app_handle(), window.label(), &tab_id, &record_id)
 }
 
+/// A line from the page for the unified log (category `page`): what the page saw of a gesture,
+/// so a click that did nothing can be told apart from one the backend refused.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn page_log(window: tauri::WebviewWindow, msg: String) {
+    log::info!(target: "warden_app::page", "{}: {msg}", window.label());
+}
+
 /// Put agent tab `record_id` to sleep; refused while it hasn't reported how to resume.
 #[cfg(target_os = "macos")]
 #[tauri::command]
@@ -3544,6 +3552,7 @@ fn main() {
             agent_seen,
             agent_new,
             agent_select,
+            page_log,
             agent_sleep,
             agent_wake,
             agent_fork,

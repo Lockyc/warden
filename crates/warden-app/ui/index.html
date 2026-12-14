@@ -762,6 +762,10 @@
       function invokeSafe(cmd, args) {
         return invoke(cmd, args).catch((err) => console.error("warden: IPC " + cmd + " failed", err));
       }
+      // A line in warden's unified log (category `page`).
+      function pageLog(msg) {
+        invoke("page_log", { msg }).catch(() => {});
+      }
 
       let myLabel = null; // this window's Tauri label — emit_to leaks to siblings, so filter on it
       let sb = null;
@@ -2199,12 +2203,19 @@
       // A button down in the list holds `refreshAgents` until the release has delivered its click:
       // a click or a middle-click's auxclick fires only when press and release land on the same
       // row, and a repaint replaces every row. A blur, or a move with no button down, also ends it.
-      function agentPressEnd() {
+      function agentPressEnd(e) {
         const p = agentPress;
         agentPress = null;
+        if (p && e && e.type !== "mouseup") pageLog(`agents: press ended by ${e.type}`);
         if (p && p.held) setTimeout(refreshAgents, 0);
       }
-      document.getElementById("agents").addEventListener("mousedown", () => { agentPress = { held: false }; });
+      document.getElementById("agents").addEventListener("mousedown", (e) => {
+        agentPress = { held: false };
+        const t = e.target;
+        const row = t.closest && t.closest(".a-row");
+        pageLog(`agents: press button=${e.button} detail=${e.detail} on=${t.tagName.toLowerCase()}.${t.className || "-"}`
+          + ` row=${row ? row.dataset.id : "-"} pageFocused=${document.hasFocus()}`);
+      });
       window.addEventListener("mouseup", agentPressEnd);
       window.addEventListener("blur", agentPressEnd);
       window.addEventListener("mousemove", (e) => { if (agentPress && e.buttons === 0) agentPressEnd(); });
@@ -2499,6 +2510,9 @@
       // A press on a row's dot or confirm glyph is theirs: it neither selects nor drags the row.
       const AGENT_CONTROLS = ".cc-presence, .cc-confirm-destroy, .cc-confirm-suspend, .cc-confirm-cancel";
       function rowMouseDown(e, tab, r, row) {
+        if (e.button === 0 && e.target.closest("button, input, select, " + AGENT_CONTROLS)) {
+          pageLog(`agents: row ${r.id} press on a control, not a select`);
+        }
         if (e.button !== 0 || e.target.closest("button, input, select, " + AGENT_CONTROLS)) return;
         drag = { tab, id: r.id, row, startY: e.clientY, moved: false, drop: null, click: e.detail <= 1,
           asleep: r.state === "asleep" };
@@ -2585,7 +2599,10 @@
           return;
         }
         if (!d.moved) {
-          if (e.type !== "mouseup" || !d.click) return;
+          if (e.type !== "mouseup" || !d.click) {
+            return pageLog(`agents: row ${d.id} not selected: ${e.type !== "mouseup" ? "ended by " + e.type : "a second click"}`);
+          }
+          pageLog(`agents: row ${d.id} selected${d.asleep ? " after the double-click wait" : ""}`);
           // Selecting an asleep row wakes it, so its click waits out a double-click (a rename,
           // which cancels it); an awake row selects at once. Any later click supersedes it, and it
           // lands only if its row is still on screen.
@@ -2595,12 +2612,14 @@
               pendingWake = null;
               const dto = agentsTab() === d.tab && agentLists.get(d.tab);
               if (dto && dto.rows.some((r) => r.id === d.id)) agentSelect(d.tab, d.id);
+              else pageLog(`agents: row ${d.id} wake dropped: its row left the list`);
             }, DBLCLICK_MS);
             pendingWake = { timer, tab: d.tab };
           } else agentSelect(d.tab, d.id);
           return;
         }
         const t = d.drop;
+        pageLog(`agents: row ${d.id} dragged, not selected`);
         if (t && t.newGroup) Object.assign(agentUi, { open: d.id, newGroupFor: d.id });
         renderAgents(); // drops the drag marks and the New group target
         if (t && t.reorder) agentCall("agent_reorder", { tabId: d.tab, recordId: d.id, index: t.index });

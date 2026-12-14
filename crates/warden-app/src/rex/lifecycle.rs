@@ -2465,6 +2465,7 @@ pub fn select(app: &AppHandle, label: &str, tab_id: &str, record_id: &str) -> Re
         .find(|r| r.id == record_id)
         .map(|r| r.state)
         .ok_or(NO_AGENT)?;
+    log::info!("tab {tab_id:?}: agent select {record_id:?} ({state:?})");
     match state {
         RecordState::Asleep => return run(app, label, tab_id, AgentOp::Wake(record_id.into())),
         RecordState::Closed => return Err(NO_AGENT.to_owned()),
