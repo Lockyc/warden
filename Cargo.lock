@@ -420,7 +420,7 @@ dependencies = [
 [[package]]
 name = "chrome-core"
 version = "0.1.0"
-source = "git+https://github.com/Lockyc/chrome-core?rev=aada16280e5bd531ef6cf9d9603a4d76ecbff13a#aada16280e5bd531ef6cf9d9603a4d76ecbff13a"
+source = "git+https://github.com/Lockyc/chrome-core?rev=bd57c85b8899ca528cfdd0226f2ce090f7e3f76c#bd57c85b8899ca528cfdd0226f2ce090f7e3f76c"
 
 [[package]]
 name = "chrono"
