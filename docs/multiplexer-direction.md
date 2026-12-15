@@ -83,8 +83,8 @@ research:
     - name: OSC 7501 in the layers between agent and warden
       check: >-
         gh search issues --repo tmux/tmux 7501 and gh api repos/tmux/tmux/tags; grep 7501 in
-        https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md and in gh
-        release list -R openai/codex
+        https://raw.githubusercontent.com/anthropics/claude-code/main/CHANGELOG.md; gh search prs
+        --repo openai/codex 7501 (also 7577), since Codex's release notes leave both out
       note: >-
         whether an agent under amux emits at all depends on tmux answering the query and on
         the agent's emit rules (see "Agent status reaches warden from Rex")
@@ -336,6 +336,18 @@ Treat all of the above as design intent, not a shipped contract — nothing exis
   - **Zellij's position on Rex** (zellij.dev, Aram Drevekenin, 12-08). It calls Rex closed-source and venture-backed with no stated business plan, and argues it offers no capability Zellij lacks. It praises OSC 7501: Zellij "has adopted it fully and built its attention inbox around it". Other press: Rands in Repose ("Not where, but who", 12-08) and a MindStudio explainer (12-09). A community file finder, `rex-bones`, is on Show HN (12-10).
   - **tmux 3.8a** is a bug-fix release with no OSC 7501 change, and master since 12-07 is Unicode and pane-visibility work. Nothing on OSC 7501 or 7577 from Claude Code (2.1.346) or Codex (0.177.1).
   - **Discord feedback** (community MCP, since 12-07): nothing touching `data.connect`, the protocol, program status, resume or endpoints. The new reports are Windows input, iOS and typing-lag fixes.
+- **2026-12-15**: Codex reports its own resume command, a full third-party Rex client is public, and warden takes Ghostty main. There's no devlog, YouTube upload, docs change (41 pages, attach and protocol searches unchanged) or press, and no Server & CLI release after `1.0.2-preview.3` or Mac release after `1.0.1-preview.2`. The GitHub org lists no public repos; the Sparkle fork is gone.
+  - **Codex reports OSC 7577 natively** (openai/codex#66383, merged 12-08, first stable release 0.176.0 on 12-10). The 12-12 entry missed it because the release notes don't mention it. Once a local chat is saved, Codex reports its native executable's absolute path, `resume <thread-id>` and the directory, and clears the report on quit. It doesn't report when a plain resume can't reproduce the launch settings, or when the executable sits in a project or a writable location. So Rex holds a Codex record with no hook, which is the half of "Codex's hook" that [`FOLLOWUPS.md`](FOLLOWUPS.md) was waiting on. On Linux, Rex marks the record untrusted (`program_differs`); Hashimoto (12-15) calls it a Codex bug that only affects Linux.
+  - **rex-gnome** (`github.com/grikomsn/rex-gnome`, MIT, created 12-12; Show HN 12-13): an unofficial GTK client in Rust. It attaches the way warden-relay does: `rex.control.v1`, `data.connect`, then a Ghostty snapshot decoded by libghostty-vt. Its `docs/protocol.md` records what the server's `/llms.txt` leaves out, checked at API revisions 31 and 37:
+    - The snapshot's end is found by walking its records: a 10-byte envelope, then tag, length, CRC32C and payload, up to tag 6 (FINISH).
+    - An `ssh://` host needs no new protocol. The client runs `ssh HOST rex whoami --json` for the socket path, which also starts the server there, then forwards the socket with `ssh -N -L`. That is a route for warden's `host_endpoint`, which skips `ssh://`.
+    - A close that can be undone takes `undoable: true` at revision 31 and `undoable_for_secs` at 37. warden sends neither.
+    - A login server takes the account as a second WebSocket subprotocol, `rex.as.<account>`.
+  - **Rex's restore doesn't keep scrollback**, deliberately, for security (Hashimoto, Discord, 12-15). That settles the 11-20 reading of "come back with their contents" as wrong about history. Parked terminals on disk are encrypted with a key held only in memory. The threat model is the local user: access to the socket is equivalent to running commands. An optional unseal step at server start is being considered.
+  - **Discord feedback** (community MCP, since 12-12): "can a script tell whether Rex has scheduled a program for a restored pane?" (12-13, active). A tool that typed into restored shells put its command into the Claude Code that Rex was resuming, across 53 panes. warden's `RexHub::ensure_session` types a pane's `cmd` into a restored session the same way, so a pane whose program Rex resumed would receive it. Agent windows are closed first (`retire_restored`). "Report which pane each client is showing" (12-14, active) confirms that block ownership doesn't mean visible. A snapshot server build reports API revision 46. `rex-client` says hello at 14.
+  - **tmux master keeps and forwards `kind`** (tmux/tmux#6000, 12-14): `pane_program_kind` says whether a blocked program wants permission, an answer or a login. The PR's probe found that Claude Code 2.1.341 sends `kind` every time it blocks. 3.8a is still the latest tag. Nothing new on OSC 7501 or 7577 from Claude Code (2.1.347).
+  - **Neovim's terminal runs on libghostty** (neovim/neovim#43184; Hashimoto, Mastodon, 12-12).
+  - **Ghostty main is 68 commits past warden's `e92100b`**, six of them since the 12-12 entry and none of those in a watched file. `ghostty.h` is unchanged. Beyond the fixes in that entry, main scrolls precisely on a trackpad (the fraction of a cell left over was dropped) and corrects a stale mouse shape after a missed key release. It also answers more queries: DEC printer, keyboard, locator, macro and session status, and XTQMODKEYS. In a Rex pane the server answers those, so `strip_terminal_replies` now drops them. No new advisory, no tag after `vt-1.1.0`, no app release after v1.4.0.
 
 ## What this changes here
 
