@@ -3254,6 +3254,10 @@ fn main() {
     // with it synchronized output) rather than the silent xterm-256color fallback. Before ghostty
     // init: the resources dir is resolved once, at app init.
     configure_ghostty_resources();
+    // FOOTGUN: the environment must be final before `ghostty_init`. libghostty keeps the `environ`
+    // list it sees there, and a variable removed later leaves a null entry it reads as a string.
+    // shell-core's first `unfocused()` call removes one.
+    shell_core::focus::unfocused();
 
     // libghostty must be initialised once before any app/surface is created.
     #[cfg(target_os = "macos")]
