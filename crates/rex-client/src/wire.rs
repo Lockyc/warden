@@ -247,8 +247,9 @@ fn modified_f3(params: &[u8]) -> bool {
 /// Removes sequences a terminal generates on its own rather than the user typing them: focus
 /// in/out (CSI I/O), cursor position reports (CSI r;c R), device attributes (CSI ? … c,
 /// CSI > … c), mode reports (CSI … $ y), kitty keyboard flag reports (CSI ? … u — key reports
-/// carry no `?`), window reports (CSI … t), and OSC/DCS/APC strings. The Rex server answers
-/// queries itself, so forwarding these would type garbage into the program.
+/// carry no `?`), modifyOtherKeys reports (CSI > … m), macro space reports (CSI … * {), device
+/// status reports (CSI … n), window reports (CSI … t), and OSC/DCS/APC strings. The Rex server
+/// answers queries itself, so forwarding these would type garbage into the program.
 pub fn strip_terminal_replies(b: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(b.len());
     let mut i = 0;
@@ -270,6 +271,9 @@ pub fn strip_terminal_replies(b: &[u8]) -> Vec<u8> {
                             || (fin == b'c' && private)
                             || (fin == b'u' && params.first() == Some(&b'?'))
                             || (fin == b'y' && params.last() == Some(&b'$'))
+                            || (fin == b'm' && params.first() == Some(&b'>'))
+                            || (fin == b'{' && params.last() == Some(&b'*'))
+                            || fin == b'n'
                             || fin == b't';
                         if reply {
                             i = j + 1;
@@ -502,6 +506,19 @@ mod tests {
     fn strip_replies_drops_focus_cpr_da_mode_kitty_window_and_strings() {
         let input = b"\x1b[O\x1b[I\x1b[12;40R\x1b[?62;22c\x1b[?1;2$y\x1b[?5u\x1b[8;24;80t\x1b]11;rgb:0/0/0\x07x";
         assert_eq!(strip_terminal_replies(input), b"x");
+    }
+
+    #[test]
+    fn strip_replies_drops_status_macro_space_and_modify_other_keys_reports() {
+        let input =
+            b"\x1b[0n\x1b[?997;1n\x1b[?13n\x1b[?27;0n\x1b[?57;0n\x1b[0*{\x1b[>4;2m\x1bP7!~0000\x1b\\x";
+        assert_eq!(strip_terminal_replies(input), b"x");
+    }
+
+    #[test]
+    fn strip_replies_keeps_mouse_events() {
+        let input = b"\x1b[<0;10;20M\x1b[<0;10;20m";
+        assert_eq!(strip_terminal_replies(input), input.to_vec());
     }
 
     #[test]
