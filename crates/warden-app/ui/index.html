@@ -1673,7 +1673,7 @@
       const NARROW_HOLE = 700;
       const railKey = () => `agents-rail:${myLabel}`;
       let drag = null; // a row being dragged between groups (see `rowMouseDown`)
-      let agentPress = null; // { held } while a button is down in #agents (see `refreshAgents`)
+      let agentPress = null; // { held, x, y } while a button is down in #agents (see `refreshAgents`)
       // An asleep row's click, held for `DBLCLICK_MS` (see `dragEnd`): `{ timer, tab }`.
       let pendingWake = null;
       const DBLCLICK_MS = 250;
@@ -2202,7 +2202,7 @@
       }
       // A button down in the list holds `refreshAgents` until the release has delivered its click:
       // a click or a middle-click's auxclick fires only when press and release land on the same
-      // row, and a repaint replaces every row. A blur, or a move with no button down, also ends it.
+      // row, and a repaint replaces every row. A blur, or a travelled move with no button down, also ends it.
       function agentPressEnd(e) {
         const p = agentPress;
         agentPress = null;
@@ -2210,7 +2210,7 @@
         if (p && p.held) setTimeout(refreshAgents, 0);
       }
       document.getElementById("agents").addEventListener("mousedown", (e) => {
-        agentPress = { held: false };
+        agentPress = { held: false, x: e.clientX, y: e.clientY };
         const t = e.target;
         const row = t.closest && t.closest(".a-row");
         pageLog(`agents: press button=${e.button} detail=${e.detail} on=${t.tagName.toLowerCase()}.${t.className || "-"}`
@@ -2218,7 +2218,10 @@
       });
       window.addEventListener("mouseup", agentPressEnd);
       window.addEventListener("blur", agentPressEnd);
-      window.addEventListener("mousemove", (e) => { if (agentPress && e.buttons === 0) agentPressEnd(); });
+      // As `dragMove`: only a press that has travelled trusts a move's `buttons`.
+      window.addEventListener("mousemove", (e) => {
+        if (agentPress && e.buttons === 0 && Math.hypot(e.clientX - agentPress.x, e.clientY - agentPress.y) >= 4) agentPressEnd(e);
+      });
 
       // `inApart`: drawn in the Asleep or Cold Cache group, where it is no drop target.
       function agentRow(tab, dto, r, grouped, inApart = false) {
@@ -2550,9 +2553,11 @@
       }
       function dragMove(e) {
         if (!drag) return;
+        // A press that hasn't travelled ignores the move's `buttons`: the first click into a
+        // window that isn't focused gets a move reporting no button down while it is still held.
+        if (!drag.moved && Math.abs(e.clientY - drag.startY) < 4) return;
         if (e.buttons === 0) return dragEnd(e);
         if (!drag.moved && drag.group !== undefined) {
-          if (Math.abs(e.clientY - drag.startY) < 4) return;
           drag.moved = true;
           const mine = groupBlocks().find((b) => b.name === drag.group);
           if (mine) mine.els.forEach((x) => x.classList.add("dragging"));
@@ -2565,7 +2570,6 @@
           return;
         }
         if (!drag.moved) {
-          if (Math.abs(e.clientY - drag.startY) < 4) return;
           drag.moved = true;
           const dto = agentLists.get(drag.tab);
           if (dto && !agentAllowsDrag(dto)) {
