@@ -17,9 +17,9 @@ research:
     - name: Hashimoto's and Superlogical's X posts
       check: curl -A <browser UA> https://api.fxtwitter.com/2/profile/<mitchellh|superlogical>/statuses (one post, quote included, at /status/<id>)
       note: >-
-        Since 12-12 the profile route answers 404 for every account, with or without the /2
-        prefix and on api.fixupx.com too; /2/status/<id> still works, so a post linked from
-        elsewhere stays readable.
+        Since 12-12 the statuses route fails for every account (404, then 500 with an empty list),
+        with or without the /2 prefix and on api.fixupx.com too; /2/status/<id> still works, so a
+        post linked from elsewhere stays readable.
         The maintainer blocks X at DNS, deliberately, so x.com, pbs.twimg.com and d.fxtwitter.com
         answer with a certificate mismatch; don't route around it. X is the primary channel. The
         hachyderm.io API (browser user-agent, /api/v1/accounts/lookup?acct=mitchellh) is only a
@@ -348,6 +348,13 @@ Treat all of the above as design intent, not a shipped contract — nothing exis
   - **tmux master keeps and forwards `kind`** (tmux/tmux#6000, 12-14): `pane_program_kind` says whether a blocked program wants permission, an answer or a login. The PR's probe found that Claude Code 2.1.341 sends `kind` every time it blocks. 3.8a is still the latest tag. Nothing new on OSC 7501 or 7577 from Claude Code (2.1.347).
   - **Neovim's terminal runs on libghostty** (neovim/neovim#43184; Hashimoto, Mastodon, 12-12).
   - **Ghostty main is 68 commits past warden's `e92100b`**, six of them since the 12-12 entry and none of those in a watched file. `ghostty.h` is unchanged. Beyond the fixes in that entry, main scrolls precisely on a trackpad (the fraction of a cell left over was dropped) and corrects a stale mouse shape after a missed key release. It also answers more queries: DEC printer, keyboard, locator, macro and session status, and XTQMODKEYS. In a Rex pane the server answers those, so `strip_terminal_replies` now drops them. No new advisory, no tag after `vt-1.1.0`, no app release after v1.4.0. warden revendored both libraries to main `c390e71` the same day.
+- **2026-12-17**: Rex for Mac 1.0.1 is stable, Rex has its own relay network, and Ghostty drops an inherited resume token. Nothing moves the unlock. There's no devlog, YouTube upload, docs page change (41 pages, attach and protocol searches unchanged), public GitHub repo or press, and no Server & CLI release after `1.0.2-preview.3`. Staff X timelines couldn't be read.
+  - **Rex for Mac `1.0.1`** (12-16, stable; `preview.3` 12-15, `preview.4` 12-16), embedding server `1.0.2-preview.3`. Nothing in it changes the wire protocol, the data stream or the events. `rex://session` links open a session. A program reading the clipboard through OSC 52 now asks first. Files dropped on a remote shell prompt copy into that shell's folder. When `rex open` on another host opens a sign-in page that returns to a localhost port, Rex forwards that port until the sign-in ends.
+  - **Pairing runs over Rex's own relays, not Tailscale's.** The privacy page says a paired device reaches a server from any network with no VPN, open port or Tailscale account. The relay list comes from `relays.superlogical.com`, traffic is end-to-end encrypted, and the two sides go direct over UDP when they can. With nothing paired and no pairing link open, the server contacts none of it. The Mac app has it as an experimental setting, Use Superlogical Networking. It is the first network service Superlogical hosts for Rex. Each side connects through its own Rex server, and warden's `host_endpoint` has no route for it.
+  - **OSC 7577 is at revision 0.6** (12-01: absolute paths and command names on Windows). OSC 7501 stays at 0.4.
+  - **Discord feedback** (community MCP, since 12-15): a program resumed in a restored pane got no reply to OSC 10/11 and the wrong palette from OSC 4, so it could start in the wrong theme (marked completed 12-16, in no release note yet). New requests: an OSC 7501 flag for unsaved work, so closing a pane can ask first (12-14, active), and a cleanup policy for sessions that agents create (12-15, active). A tester proposes OSC 7588, one program rendering separately for each attached client (12-12, active, no team answer).
+  - **Ghostty main is 7 commits past warden's `c390e71`.** None of the watched files changed. #15618 removes an inherited `OSC7577_TOKEN` from the shells Ghostty spawns (`termio/Exec.zig`, which the embed shares). It reaches warden's plain tabs when warden is started from a Rex pane, as `just run` there does; `just install` relaunches with a clean environment. Without it, a program in such a tab takes warden for a terminal that supports resume. #15601 fixes timed queue pushes that failed with room free, a regression from #15600, which is `c390e71` itself. No timed push turned up in the code the embed runs. There's no new advisory, no tag after `vt-1.1.0` and no app release after v1.4.0.
+  - Nothing new on OSC 7501 or 7577 from tmux (3.8a is the latest tag; master since 12-15 is floating panes and tree mode), Claude Code (2.1.350) or Codex (0.178.0).
 
 ## What this changes here
 
