@@ -12,12 +12,12 @@ links:
 
 ## This build
 
-- **Source:** `lockyc/libghostty-build` release [`ghostty-c390e71`](https://github.com/lockyc/libghostty-build/releases/tag/ghostty-c390e71).
-- **Ghostty commit (unmodified upstream):** `c390e717dcda5a6ea85895c5bb3de9b768de85f2` (`main`, 2026-12-14; libghostty-vt headers report 1.1.1).
-- **Release asset `GhosttyKit.xcframework.zip` sha256:** `1191bcd253a77ffd3423db928f0cdf4072d8e812365481151678c33474541a17`.
-- **Release asset `GhosttyResources.zip` sha256:** `4e9f29b242d8d3bfe4d69c71c3ceceb39879f0e50a7598e6813b1027bac55c4b`.
-- **Release asset `libghostty-vt-macos.zip` sha256:** `a1972841c77abca58766b6a9d55366dfa59a0e9070e14ac7d2c55c0cd10e421a` — Ghostty's standalone VT library (`-Demit-lib-vt`), universal and debug-stripped, vendored to `crates/warden-relay/vendor/libghostty-vt/` (`lib/libghostty-vt.a` sha256 `a5d243e3080b3d6242abaa9fa66d6d99aea765b3d19f71f7af7319693e78c616`, plus `include/ghostty/`).
-- **Committed `macos-arm64_x86_64/libghostty.a` sha256:** `f9f00dbce8874ffdcdfc11d5aa6352bec99ede633000c0cfc5280ceb7503e401`.
+- **Source:** `lockyc/libghostty-build` release [`ghostty-546aed3`](https://github.com/lockyc/libghostty-build/releases/tag/ghostty-546aed3).
+- **Ghostty commit (unmodified upstream):** `546aed3779c827bacceacc66dac884916ff73992` (`main`, 2026-12-21; libghostty-vt headers report 1.1.1).
+- **Release asset `GhosttyKit.xcframework.zip` sha256:** `034a6484e197b0dbc329aa6f078a45001db74593b62dc7dd6b5aa9481c80d8ab`.
+- **Release asset `GhosttyResources.zip` sha256:** `4e3b1497513115b02aaabf910351d89a665438988d98864dbb755dc9eeb6d5a0`.
+- **Release asset `libghostty-vt-macos.zip` sha256:** `f2d9d234e8c09a36a9e0dd379918b271dd5390f688714c758d6a8bc232ab8d74` — Ghostty's standalone VT library (`-Demit-lib-vt`), universal and debug-stripped, vendored to `crates/warden-relay/vendor/libghostty-vt/` (`lib/libghostty-vt.a` sha256 `3fe4f7f73d83286ca00835b92928b5810865a5b21ccafcaa10262d1f9d09c27c`, plus `include/ghostty/`).
+- **Committed `macos-arm64_x86_64/libghostty.a` sha256:** `2510b3db1d3ae5b07dfb263342e902cf31a082f1f81046f521e5b40b847dac8e`.
 - **Toolchain:** Zig 0.17.0 (Ghostty's `minimum_zig_version` at that commit) on a GitHub `macos-15` runner (Sequoia SDK — the SDK the build is verified against). Built via Ghostty's own `-Demit-xcframework` target.
 - **Provenance:** the release carries a GitHub **build-provenance attestation** over each of the three zips (`gh attestation verify <zip> --repo lockyc/libghostty-build`).
 

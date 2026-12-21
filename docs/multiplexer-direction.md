@@ -372,7 +372,7 @@ Treat all of the above as design intent, not a shipped contract — nothing exis
     - #15628: narrowing a terminal with about 1,700 distinct links on a page could reach `unreachable`.
     - #15634: DECCOLM (80/132 columns) goes through a window resize request, which is ignored by default, so it no longer resizes the grid under the window.
 
-    There's no new advisory, no tag after `vt-1.1.0` and no app release after v1.4.0.
+    There's no new advisory, no tag after `vt-1.1.0` and no app release after v1.4.0. warden revendored both libraries to main `546aed3` the same day.
   - Nothing new on OSC 7501 (0.4) or 7577 (0.6) from tmux (3.8a is the latest tag; master is preparing 3.8b), Claude Code (2.1.354) or Codex (0.179.0). Claude Code now leaves fullscreen scroll acceleration off by default in Ghostty and Rex.
 
 ## What this changes here
