@@ -25,6 +25,7 @@ Target platform: **macOS**. Linux is a possible future consideration, not a guar
 | the presence dot / probe scheduler | [`docs/probing.md`](docs/probing.md) |
 | notifications, badges, banners | [`docs/notifications.md`](docs/notifications.md) |
 | packaging, signing, releases, the updater, `install.sh` | [`docs/releasing.md`](docs/releasing.md) |
+| what to build next, what rivals do, features of Claude Code or Rex that don't work in a tab | [`docs/improvements.md`](docs/improvements.md) |
 | anything that looks missing | [`docs/FOLLOWUPS.md`](docs/FOLLOWUPS.md) — it may be a conscious deferral |
 
 The README is the user-facing feature tour; this file doesn't repeat it.

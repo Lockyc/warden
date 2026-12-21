@@ -6,10 +6,10 @@ links:
     note: the Rex direction and its upstream watch list, which CLAUDE.md's Intended architecture points into
 research:
   bears-on: >-
-    The zero-emulator direction: warden as the client for Rex sessions, libghostty as its
-    terminal, tmux and amux retired. News is anything that moves the unlock in "Not yet: warden
-    as a Rex client", changes Rex's API/events/pricing, or changes the libghostty embedding API
-    (`ghostty.h`) or the terminal-state pieces (snapshot, OSC 7501) warden consumes.
+    The platform warden runs on: Rex for sessions, libghostty for the terminal, and the protocols
+    between them (OSC 7501, 7577). News is anything that breaks or changes what warden calls, moves
+    an item in docs/FOLLOWUPS.md, changes Rex's pricing or terms, or adds a capability warden could
+    use, which goes to docs/improvements.md as a candidate.
   sources:
     - name: Superlogical devlog
       check: https://www.superlogical.com/updates/rss.xml
