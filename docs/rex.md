@@ -17,7 +17,7 @@ Read before touching `crates/rex-client`, `crates/warden-relay`, `crates/warden-
 
 Rex is Superlogical's server-side terminal multiplexer: a server keeps sessions alive and clients attach to them. A tab whose config resolves a `server` (`"local"` for this Mac's Rex server, or a host label from Rex's host list) is a **Rex tab**. Each of its panes — the main pane and the split — is one Rex session on that server, and the pane's surface runs `warden-relay` as its command instead of a shell. Everything else is a plain tab's path: the sidebar, splits, pop-out, the `TerminalSurface` seam. Closing things only detaches, so reopening shows the same live screen.
 
-Plain tabs are a permanent kind, not a legacy path: Rex is optional and invite-only, and warden is public. Rex is chosen per tab.
+Plain tabs are a permanent kind, not a legacy path: Rex is optional, and warden is public. Rex is chosen per tab.
 
 ## The map
 

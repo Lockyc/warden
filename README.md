@@ -163,7 +163,7 @@ Everything above hot-reloads on save, except `auto_update` and `notify_debug` (r
 
 ## Limits
 
-Rex is an invite-only beta, and remote Rex servers are untested. Ad-hoc ⌘T / ⌘N tabs and windows for plain (non-agent) tabs aren't built. All tracked in [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md).
+Remote Rex servers are untested. Ad-hoc ⌘T / ⌘N tabs and windows for plain (non-agent) tabs aren't built. All tracked in [docs/FOLLOWUPS.md](docs/FOLLOWUPS.md).
 
 ## Status
 
