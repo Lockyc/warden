@@ -1555,7 +1555,7 @@
         });
       }
 
-      // ⌘D / Tab ▸ Split: ask for the active tab's second pane. Not optimistic — the split shows
+      // ⌘D / View ▸ Split: ask for the active tab's second pane. Not optimistic — the split shows
       // when a snapshot says the tab has one: `split_pane`'s own refresh when it reopens a
       // declared split, the hot-reload's when it saves a new one to the config. A failure is the
       // banner's (a failed save arrives as `warden:error`).
@@ -3129,7 +3129,7 @@
         sb.pointerAway();
       });
 
-      // Tab ▸ Split (⌘D). emit_to leaks → forMe filter, same as every other menu-routed event.
+      // View ▸ Split (⌘D). emit_to leaks → forMe filter, same as every other menu-routed event.
       listen("warden:split-pane", (e) => {
         if (!forMe(e)) return;
         splitActiveTab();
@@ -3165,9 +3165,9 @@
         if (p.id === activeId && splitOf(p.id)) setSplitVisible(true);
       });
 
-      // Tab ▸ Suspend Session (⌘⇧S) / Terminate Session (⌘⇧K): chrome-core's requestEnd suspends at
+      // Tab ▸ Sleep Project (⌘⇧S) / Terminate Project (⌘⇧K): chrome-core's requestEnd suspends at
       // once and arms the confirm row before a terminate, landing on onSuspend/onDestroy above.
-      listen("warden:suspend-tab", (e) => {
+      listen("warden:sleep-project", (e) => {
         if (forMe(e) && activeId) sb?.requestEnd(activeId, "suspend");
       });
       listen("warden:terminate-tab", (e) => {
@@ -3181,7 +3181,7 @@
         setAgentList(p.tabId, p);
         agentsLanded(p.tabId);
       });
-      // Tab ▸ Sleep Server, Tab ▸ Update Rex Server, or ⏻ on a Rex tab, with something it can't
+      // Rex ▸ Sleep Server, Rex ▸ Update Rex Server, or ⏻ on a Rex tab, with something it can't
       // bring back or an agent mid-turn (`warden:sleep-confirm`): confirm, listing every loss by
       // name. Confirming sends those names back (`server_update` for an update, `server_sleep` for
       // a server, `project_sleep` for a tab); a loss the backend finds that isn't among them asks

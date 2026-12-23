@@ -1436,7 +1436,7 @@ pub fn menu_actions(app: &AppHandle, tab_id: &str) -> (Option<&'static str>, boo
     (sleep_refusal(&records), reopen)
 }
 
-/// Why Sleep Agent Tab is unavailable to `records`: none selected, the selected one already
+/// Why Sleep Agent is unavailable to `records`: none selected, the selected one already
 /// asleep, or one that never reported its resume command ([`refusal`]'s [`NO_RESUME`]).
 pub fn sleep_refusal(records: &[AgentRecord]) -> Option<&'static str> {
     let Some(r) = records
@@ -1451,9 +1451,9 @@ pub fn sleep_refusal(records: &[AgentRecord]) -> Option<&'static str> {
     refusal(&AgentOp::Sleep(r.id.clone()), records)
 }
 
-/// Sleep Agent Tab's reason with no agent tab selected.
+/// Sleep Agent's reason with no agent tab selected.
 pub const NO_AGENT_SELECTED: &str = "no agent selected";
-/// Sleep Agent Tab's reason when the selected agent tab is asleep.
+/// Sleep Agent's reason when the selected agent tab is asleep.
 pub const ALREADY_ASLEEP: &str = "this agent is asleep";
 
 /// Project `tab_id`'s list as it stands: what `warden:agents` carries, and what the chrome pulls
@@ -2962,7 +2962,7 @@ mod tests {
         }
     }
 
-    /// Sleep Agent Tab's reason, as the menu shows it.
+    /// Sleep Agent's reason, as the menu shows it.
     #[test]
     fn sleep_refusal_names_why() {
         use super::{sleep_refusal, ALREADY_ASLEEP, NO_AGENT_SELECTED};

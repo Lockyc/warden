@@ -55,22 +55,22 @@ use geometry::WebRect;
 // (YAGNI — add it there only if a sibling app wants it too).
 const MENU_WINDOW_REOPEN_LAST: &str = "window_reopen_last";
 
-/// Tab ▸ Split (⌘D) — warden-only, spliced into warden's OWN Tab submenu composition rather than
+/// View ▸ Split (⌘D) — warden-only, spliced into warden's OWN View submenu composition rather than
 /// shell-core's shared spine: a split is terminal-specific, and curator/lector have no equivalent
 /// (same YAGNI reasoning as `MENU_WINDOW_REOPEN_LAST`). The id doubles as the event name emitted
 /// to the focused window — the chrome's own `activeId` decides which tab to split, so the payload
 /// carries only the window label, matching Close Tab / Pop Out Tab below.
 const MENU_TAB_SPLIT: &str = "warden:split-pane";
 
-/// Tab ▸ Suspend Session (⌘⇧S) / Terminate Session (⌘⇧K) — the keyboard route to the sidebar
+/// Tab ▸ Sleep Project (⌘⇧S) / Terminate Project (⌘⇧K) — the keyboard route to the sidebar
 /// confirm row's ⏻ and ☠, warden-only for the same reason as `MENU_TAB_SPLIT` (a terminal session
 /// is what they end). The id doubles as the event name, label-only payload; the chrome resolves
 /// the active tab and hands it to chrome-core's `requestEnd`, which suspends at once and arms the
 /// confirm row before a terminate.
-const MENU_TAB_SUSPEND: &str = "warden:suspend-tab";
+const MENU_SLEEP_PROJECT: &str = "warden:sleep-project";
 const MENU_TAB_TERMINATE: &str = "warden:terminate-tab";
 
-/// Tab ▸ New Agent Tab (⌘T) / Sleep Agent Tab (⌥⌘S) — act on the agent tab list of the focused
+/// Agent ▸ New Agent (⌘T) / Sleep Agent (⌥⌘S) — act on the agent tab list of the focused
 /// window's active tab, enabled only while there is one ([`sync_agent_menu`]). The id doubles as
 /// the event name, sent with the tab's id — from either of its panes, as ⌘W's agent close; a
 /// scratch tab is ⌃⌘T's (`MENU_SCRATCH_NEW`). ⌘⇧T reaches the same list as
@@ -81,8 +81,8 @@ const MENU_AGENT_NEW: &str = "warden:agent-new";
 const MENU_AGENT_SLEEP: &str = "warden:agent-sleep";
 const EVENT_AGENT_REOPEN: &str = "warden:agent-reopen";
 
-/// Tab ▸ Previous / Next Agent Tab (⌘↑ / ⌘↓), Move Agent Tab Up / Down (⌥⇧⌘↑ / ⌥⇧⌘↓) and Fork
-/// Agent Tab (⌥⌘T): the selected agent tab of the focused window's active tab, from any of its
+/// Agent ▸ Previous / Next Agent (⌘↑ / ⌘↓), Move Up / Down (⌥⇧⌘↑ / ⌥⇧⌘↓) and Fork Agent
+/// (⌥⌘T): the selected agent tab of the focused window's active tab, from any of its
 /// panes, enabled only while the step can act ([`sync_agent_menu`]) — a disabled item leaves its
 /// chord to the terminal.
 const MENU_AGENT_PREV: &str = "warden:agent-prev";
@@ -91,55 +91,56 @@ const MENU_AGENT_MOVE_UP: &str = "warden:agent-move-up";
 const MENU_AGENT_MOVE_DOWN: &str = "warden:agent-move-down";
 const MENU_AGENT_FORK: &str = "warden:agent-fork";
 
-/// ⌘K / ⌘J: Previous / Next Agent Tab's second chords, each its own menu item (a menu item carries
-/// one key equivalent) kept off screen by [`hide_alias_items`], which finds them by these titles.
+/// ⌘K / ⌘J: Previous / Next Agent's second chords, each its own menu item (a menu item carries one
+/// key equivalent) kept off screen by `shell_core::menu::hide_aliases`, which finds them by these
+/// titles.
 /// Same enablement and action as the visible pair.
 const MENU_AGENT_PREV_ALIAS: &str = "warden:agent-prev-alias";
 const MENU_AGENT_NEXT_ALIAS: &str = "warden:agent-next-alias";
-const ALIAS_TITLES: [&str; 2] = ["Previous Agent Tab (⌘K)", "Next Agent Tab (⌘J)"];
+const ALIAS_TITLES: [&str; 2] = ["Previous Agent (⌘K)", "Next Agent (⌘J)"];
 
 /// ⌘W in a Rex tab with a selected agent tab, from either of its panes: the spine's Close Tab,
-/// retitled Close Agent Tab by [`sync_agent_menu`], closes that agent instead of unloading the
+/// retitled Close Agent by [`sync_agent_menu`], closes that agent instead of unloading the
 /// project tab. The event the chrome runs the row's own Close from, confirm included.
 const EVENT_AGENT_CLOSE: &str = "warden:agent-close";
 
-/// Tab ▸ Close Project Tab (⌥⌘W): unloads the active tab whatever ⌘W closes in the focused pane,
+/// Tab ▸ Close Project (⌥⌘W): unloads the active tab whatever ⌘W closes in the focused pane,
 /// so the one chord always works — in a pop-out too, which then closes with nothing left running.
 const MENU_TAB_CLOSE_PROJECT: &str = "warden:close-project-tab";
 
-/// Tab ▸ Focus Left / Right Pane (⌥⌘← / ⌥⌘→): the active tab's pane on that side of the screen,
+/// View ▸ Focus Left / Right Pane (⌥⌘← / ⌥⌘→): the active tab's pane on that side of the screen,
 /// enabled while there is one ([`registry::Registry::pane_to`]).
 const MENU_PANE_LEFT: &str = "warden:pane-left";
 const MENU_PANE_RIGHT: &str = "warden:pane-right";
 
-/// Tab ▸ New Scratch Tab (⌃⌘T): a new scratch tab in the focused window's active tab's Rex
+/// View ▸ New Scratch Tab (⌃⌘T): a new scratch tab in the focused window's active tab's Rex
 /// scratch column ([`scratch_run`]), enabled only while it has one.
 const MENU_SCRATCH_NEW: &str = "warden:scratch-new";
 
 /// Titles [`sync_agent_menu`] retitles from, appending a reason or naming what the item does in
 /// the focused pane.
 const SPLIT_TITLE: &str = "Split";
-const AGENT_NEW_TITLE: &str = "New Agent Tab";
+const AGENT_NEW_TITLE: &str = "New Agent";
 const SCRATCH_NEW_TITLE: &str = "New Scratch Tab";
-const SUSPEND_TITLE: &str = "Suspend Session";
-const TERMINATE_TITLE: &str = "Terminate Session…";
+const SLEEP_PROJECT_TITLE: &str = "Sleep Project";
+const TERMINATE_TITLE: &str = "Terminate Project…";
 
-const AGENT_SLEEP_TITLE: &str = "Sleep Agent Tab";
-const AGENT_PREV_TITLE: &str = "Previous Agent Tab";
-const AGENT_NEXT_TITLE: &str = "Next Agent Tab";
-const AGENT_MOVE_UP_TITLE: &str = "Move Agent Tab Up";
-const AGENT_MOVE_DOWN_TITLE: &str = "Move Agent Tab Down";
-const AGENT_FORK_TITLE: &str = "Fork Agent Tab";
+const AGENT_SLEEP_TITLE: &str = "Sleep Agent";
+const AGENT_PREV_TITLE: &str = "Previous Agent";
+const AGENT_NEXT_TITLE: &str = "Next Agent";
+const AGENT_MOVE_UP_TITLE: &str = "Move Up";
+const AGENT_MOVE_DOWN_TITLE: &str = "Move Down";
+const AGENT_FORK_TITLE: &str = "Fork Agent";
 const REOPEN_TITLE: &str = "Reopen Last Closed";
 const PANE_LEFT_TITLE: &str = "Focus Left Pane";
 const PANE_RIGHT_TITLE: &str = "Focus Right Pane";
 
 /// Why the agent items can't act on the focused tab: it runs no agents.
 const NO_AGENTS: &str = "this tab runs no agents";
-/// Why Previous / Next Agent Tab can't act: the selected agent is first or last.
+/// Why Previous / Next Agent can't act: the selected agent is first or last.
 const FIRST_AGENT: &str = "already the first agent";
 const LAST_AGENT: &str = "already the last agent";
-/// Why Move Agent Tab Up / Down can't act: the selected agent is at the top or bottom.
+/// Why Move Up / Down can't act: the selected agent is at the top or bottom.
 const TOP_AGENT: &str = "already at the top";
 const BOTTOM_AGENT: &str = "already at the bottom";
 /// Why Reopen Last Closed can't act.
@@ -150,9 +151,12 @@ const NO_PANE_RIGHT: &str = "no pane to the right";
 /// Why New Scratch Tab can't act.
 const NO_SCRATCH: &str = "this tab has no scratch column";
 
-/// Why Suspend / Terminate Session can't act in the focused window, if they can't: both run
+/// Why Sleep / Terminate Project can't act in the focused window, if they can't: both run
 /// through the sidebar row's confirm, which a pop-out has none of.
 const END_SESSION_POPOUT: &str = "dock the tab to end its session";
+
+/// Why Sleep Project can't act on a plain tab that configures no `suspend`.
+const NO_SUSPEND: &str = "this tab has no suspend command";
 
 /// Why the agent items can't act while All Agents is the active tab: each acts on one project's
 /// list.
@@ -189,7 +193,7 @@ struct AgentItems {
     next: [tauri::menu::MenuItem<tauri::Wry>; 2],
     move_up: tauri::menu::MenuItem<tauri::Wry>,
     move_down: tauri::menu::MenuItem<tauri::Wry>,
-    /// The spine's Close Tab (⌘W), retitled Close Agent Tab while it closes one
+    /// The spine's Close Tab (⌘W), retitled Close Agent while it closes one
     /// ([`agent_closable`]).
     close_tab: tauri::menu::MenuItem<tauri::Wry>,
     /// The spine's Pop Out Tab, under the title the spine gave it, disabled with the reason
@@ -200,9 +204,9 @@ struct AgentItems {
     pane_left: tauri::menu::MenuItem<tauri::Wry>,
     pane_right: tauri::menu::MenuItem<tauri::Wry>,
     scratch_new: tauri::menu::MenuItem<tauri::Wry>,
-    /// Suspend / Terminate Session (⌘⇧S / ⌘⇧K), disabled with the reason in a pop-out
-    /// ([`END_SESSION_POPOUT`]).
-    suspend: tauri::menu::MenuItem<tauri::Wry>,
+    /// Sleep / Terminate Project (⌘⇧S / ⌘⇧K), disabled with their reasons
+    /// ([`sleep_project_why`], [`end_session_why`]).
+    sleep_project: tauri::menu::MenuItem<tauri::Wry>,
     terminate: tauri::menu::MenuItem<tauri::Wry>,
 }
 
@@ -210,11 +214,11 @@ struct AgentItems {
 #[derive(Default)]
 struct AgentMenu(std::sync::Mutex<Option<AgentItems>>);
 
-/// Tab ▸ Sleep Server ▸ `<server>` — one item per Rex server; the id is this prefix plus the
+/// Rex ▸ Sleep Server ▸ `<server>` — one item per Rex server; the id is this prefix plus the
 /// server.
 const MENU_SLEEP_SERVER: &str = "warden:sleep-server:";
 
-/// Tab ▸ Update Rex Server: this Mac's Rex server to Rex.app's newer one.
+/// Rex ▸ Update Rex Server: this Mac's Rex server to Rex.app's newer one.
 const MENU_UPDATE_SERVER: &str = "warden:update-server";
 const UPDATE_SERVER_TITLE: &str = "Update Rex Server";
 
@@ -354,7 +358,7 @@ fn announce_update(
     shell_core::banner::fire(&shell_core::banner::Banner {
         title: "Rex server update ready",
         body: &format!(
-            "{} → {}: Tab ▸ Update Rex Server",
+            "{} → {}: Rex ▸ Update Rex Server",
             running.version, bundled.version
         ),
         window: &window,
@@ -467,16 +471,16 @@ fn focused_split(app: &tauri::AppHandle) -> Option<Result<pane_menu::SplitKind, 
     Some(split_kind(reg, reg.active_tab()?))
 }
 
-/// Enable the agent tab menu items for the focused window's active tab: New Agent Tab while it
-/// holds agent tabs, Sleep Agent Tab while its selected one can sleep, Reopen Last Closed while
-/// there is an agent tab or a window to reopen, the agent-step items (Fork Agent Tab among them)
-/// while the step can act, Focus Left / Right Pane while there's a pane that way, and New Scratch
-/// Tab while it has a Rex scratch column, Suspend / Terminate Session outside a pop-out; ⌘W is
-/// titled for what it closes. With All Agents active the agent items, Pop Out Tab and Suspend /
-/// Terminate Session are disabled with their reasons, and Split and the scratch items act on the
-/// shown agent's project ([`split_kind`]). A pop-out's one tab answers like any active tab. Runs on every menu
-/// build, window focus, pane focus, tab activation, agent list change and scratch column change
-/// (a Rex view landing); locks `ManagerState`, so callers must not hold it.
+/// Enable the menu items that follow the focused window's active tab: New Agent while it holds
+/// agent tabs, Sleep Agent while its selected one can sleep, Reopen Last Closed while there is an
+/// agent tab or a window to reopen, the agent-step items (Fork Agent among them) while the step can
+/// act, Focus Left / Right Pane while there's a pane that way, New Scratch Tab while it has a Rex
+/// scratch column, and Sleep / Terminate Project while they can end it; ⌘W is titled for what it
+/// closes. With All Agents active the agent items, Pop Out Tab and Sleep / Terminate Project are
+/// disabled with their reasons, and Split and the scratch items act on the shown agent's project
+/// ([`split_kind`]). A pop-out's one tab answers like any active tab. Runs on every menu build,
+/// window focus, pane focus, tab activation, agent list change and scratch column change (a Rex
+/// view landing); locks `ManagerState`, so callers must not hold it.
 #[cfg(target_os = "macos")]
 pub(crate) fn sync_agent_menu(app: &tauri::AppHandle) {
     use rex::lifecycle::{agent_move, agent_step, Step};
@@ -506,6 +510,16 @@ pub(crate) fn sync_agent_menu(app: &tauri::AppHandle) {
     let all_agents = keys
         .as_ref()
         .is_some_and(|k| k.1 == registry::ALL_AGENTS_ID);
+    let can_suspend = keys.as_ref().is_some_and(|(label, tab, _)| {
+        let st = app.state::<ManagerState>();
+        let m = st.lock();
+        m.windows.get(label).is_some_and(|ws| {
+            let how = registry::EndSession::Suspend;
+            ws.registry.end_target(tab, how).is_some()
+        })
+    });
+    // With no tab active there is none to say has no suspend command.
+    let sleep_project_why = sleep_project_why(popped, all_agents, can_suspend || keys.is_none());
     let end_why = end_session_why(popped, all_agents);
     let agent_why = all_agents.then_some(ALL_AGENTS_MENU);
     // Cloned out first: off the main thread `set_enabled` waits on it, and the main thread may be
@@ -557,7 +571,7 @@ pub(crate) fn sync_agent_menu(app: &tauri::AppHandle) {
         let next = list.is_some_and(|l| agent_step(l, Step::Next).is_some());
         set(&i.prev[0], AGENT_PREV_TITLE, prev, why(prev, FIRST_AGENT));
         set(&i.next[0], AGENT_NEXT_TITLE, next, why(next, LAST_AGENT));
-        // The aliases stay under their own titles: `hide_alias_items` finds them by those.
+        // The aliases stay under their own titles: `hide_aliases` finds them by those.
         let _ = i.prev[1].set_enabled(prev);
         let _ = i.next[1].set_enabled(next);
         let up = list.is_some_and(|l| agent_move(l, Step::Prev).is_some());
@@ -570,7 +584,7 @@ pub(crate) fn sync_agent_menu(app: &tauri::AppHandle) {
             why(down, BOTTOM_AGENT),
         );
         let _ = i.close_tab.set_text(if agent_closable(app).is_some() {
-            "Close Agent Tab"
+            "Close Agent"
         } else {
             "Close Tab"
         });
@@ -604,13 +618,17 @@ pub(crate) fn sync_agent_menu(app: &tauri::AppHandle) {
             scratch_why.is_none(),
             scratch_why,
         );
-        for (item, title) in [(&i.suspend, SUSPEND_TITLE), (&i.terminate, TERMINATE_TITLE)] {
-            set(item, title, true, end_why);
-        }
+        set(
+            &i.sleep_project,
+            SLEEP_PROJECT_TITLE,
+            true,
+            sleep_project_why,
+        );
+        set(&i.terminate, TERMINATE_TITLE, true, end_why);
     }
 }
 
-/// Why Suspend / Terminate Session can't act on the focused window's active tab: a pop-out's
+/// Why Sleep / Terminate Project can't act on the focused window's active tab: a pop-out's
 /// session ends once docked, and All Agents has no session of its own to end.
 fn end_session_why(popped: bool, all_agents: bool) -> Option<&'static str> {
     if popped {
@@ -618,6 +636,12 @@ fn end_session_why(popped: bool, all_agents: bool) -> Option<&'static str> {
     } else {
         all_agents.then_some(ALL_AGENTS_MENU)
     }
+}
+
+/// Why Sleep Project can't act there: [`end_session_why`]'s reasons, then a plain tab with no
+/// `suspend` to run.
+fn sleep_project_why(popped: bool, all_agents: bool, can_suspend: bool) -> Option<&'static str> {
+    end_session_why(popped, all_agents).or((!can_suspend).then_some(NO_SUSPEND))
 }
 
 /// The window and tab whose agent tab ⌘W closes: the focused window's active tab
@@ -760,10 +784,10 @@ impl ManagerState {
     }
 }
 
-/// Build and install the app menu: shell-core's App, Edit, Tab, Config and Window submenus, with
-/// warden's own items as the Tab submenu's groups (Split; the session items; the agent and server
-/// items) and Reopen Last Closed (⌘⇧T) spliced into the Window submenu. `mode` picks the digit
-/// chords inside `build_tab_menu`. Edit's Copy / Paste / Select All reach a focused terminal
+/// Build and install the app menu: shell-core's App, Edit, View, Tab, Config and Window submenus,
+/// with warden's pane items as the View submenu's group, its session items as the Tab submenu's,
+/// and Reopen Last Closed (⌘⇧T) spliced into the Window submenu, plus warden's own Agent and Rex
+/// submenus. `mode` picks the digit chords inside `build_tab_menu`. Edit's Copy / Paste / Select All reach a focused terminal
 /// through its view's `copy:` / `paste:` / `selectAll:` (`surface/ghostty.rs`).
 ///
 /// `set_menu` replaces the app-global menu wholesale, so a hot-reload that flips the mode just
@@ -785,6 +809,7 @@ fn build_app_menu(
             app_name: "warden",
             windows: &window_entries,
             toggle_sidebar: true,
+            cycle_digits: mode.is_cycle(),
         },
         env!("CARGO_PKG_VERSION"),
         env!("BUILD_GIT_SHA"),
@@ -795,7 +820,7 @@ fn build_app_menu(
     let split_pane_item = MenuItemBuilder::with_id(MENU_TAB_SPLIT, SPLIT_TITLE)
         .accelerator("CmdOrCtrl+D")
         .build(app)?;
-    let suspend_item = MenuItemBuilder::with_id(MENU_TAB_SUSPEND, SUSPEND_TITLE)
+    let sleep_project_item = MenuItemBuilder::with_id(MENU_SLEEP_PROJECT, SLEEP_PROJECT_TITLE)
         .accelerator("Shift+Cmd+KeyS")
         .build(app)?;
     let terminate_item = MenuItemBuilder::with_id(MENU_TAB_TERMINATE, TERMINATE_TITLE)
@@ -830,7 +855,7 @@ fn build_app_menu(
         AGENT_MOVE_DOWN_TITLE,
         "Alt+Shift+Cmd+ArrowDown",
     )?;
-    let close_project_item = MenuItemBuilder::with_id(MENU_TAB_CLOSE_PROJECT, "Close Project Tab")
+    let close_project_item = MenuItemBuilder::with_id(MENU_TAB_CLOSE_PROJECT, "Close Project")
         .accelerator("Alt+Cmd+KeyW")
         .build(app)?;
     let agent_fork_item = disabled(MENU_AGENT_FORK, AGENT_FORK_TITLE, "Alt+Cmd+KeyT")?;
@@ -863,34 +888,39 @@ fn build_app_menu(
     let update_server_item = MenuItemBuilder::with_id(MENU_UPDATE_SERVER, UPDATE_SERVER_TITLE)
         .enabled(false)
         .build(app)?;
+    let view_menu = shell_core::menu::build_view_menu(
+        app,
+        &spine,
+        &[&[
+            &split_pane_item,
+            &scratch_new_item,
+            &pane_left_item,
+            &pane_right_item,
+        ]],
+    )?;
     let tab_menu = shell_core::menu::build_tab_menu(
         app,
         &spine,
         mode.is_cycle(),
-        &[
-            &[
-                &split_pane_item,
-                &scratch_new_item,
-                &pane_left_item,
-                &pane_right_item,
-            ],
-            &[&suspend_item, &terminate_item],
-            &[
-                &agent_new_item,
-                &agent_prev_item,
-                &agent_next_item,
-                &agent_prev_alias,
-                &agent_next_alias,
-                &agent_up_item,
-                &agent_down_item,
-                &agent_fork_item,
-                &agent_sleep_item,
-                &close_project_item,
-                &server_menu,
-                &update_server_item,
-            ],
-        ],
+        &[&close_project_item],
+        &[&[&sleep_project_item, &terminate_item]],
     )?;
+    let agent_menu = SubmenuBuilder::new(app, "Agent")
+        .items(&[&agent_new_item, &agent_fork_item, &agent_sleep_item])
+        .separator()
+        .items(&[
+            &agent_prev_item,
+            &agent_next_item,
+            &agent_up_item,
+            &agent_down_item,
+            &agent_prev_alias,
+            &agent_next_alias,
+        ])
+        .build()?;
+    let rex_menu = SubmenuBuilder::new(app, "Rex")
+        .item(&server_menu)
+        .item(&update_server_item)
+        .build()?;
 
     // Reopen Last Closed (⌘⇧T) is warden-only (curator/lector have no equivalent), so it's not
     // part of the spine (YAGNI — add it there only if a sibling app wants it too). Spliced into
@@ -909,14 +939,16 @@ fn build_app_menu(
         .items(&[
             &spine.submenus[0], // App
             &spine.edit,
+            &view_menu,
             &tab_menu,
+            &agent_menu,
+            &rex_menu,
             &spine.submenus[1], // Config
             &spine.submenus[2], // Window
         ])
         .build()?;
     app.set_menu(menu)?;
-    // Queued behind `set_menu`'s own main-thread work, so the installed menu is the one walked.
-    app.run_on_main_thread(hide_alias_items)?;
+    shell_core::menu::hide_aliases(app, &ALIAS_TITLES)?;
     if let Some(keep) = tauri::Manager::try_state::<AgentMenu>(app) {
         *keep.0.lock().unwrap_or_else(|e| e.into_inner()) = Some(AgentItems {
             split: split_pane_item,
@@ -934,7 +966,7 @@ fn build_app_menu(
             pane_left: pane_left_item,
             pane_right: pane_right_item,
             scratch_new: scratch_new_item,
-            suspend: suspend_item,
+            sleep_project: sleep_project_item,
             terminate: terminate_item,
         });
     }
@@ -960,30 +992,6 @@ fn rebuild_menu(app: &tauri::AppHandle) -> tauri::Result<()> {
     sync_agent_menu(app);
     sync_server_menu(app);
     Ok(())
-}
-
-/// Hide the [`ALIAS_TITLES`] items in the installed main menu while keeping their key equivalents
-/// live. tauri exposes no `NSMenuItem`, so they are found by title (main thread).
-#[cfg(target_os = "macos")]
-fn hide_alias_items() {
-    use objc2_app_kit::{NSApplication, NSMenu};
-    use objc2_foundation::MainThreadMarker;
-    fn walk(menu: &NSMenu) {
-        for item in menu.itemArray().iter() {
-            if let Some(sub) = item.submenu() {
-                walk(&sub);
-            } else if ALIAS_TITLES.contains(&item.title().to_string().as_str()) {
-                item.setAllowsKeyEquivalentWhenHidden(true);
-                item.setHidden(true);
-            }
-        }
-    }
-    let Some(mtm) = MainThreadMarker::new() else {
-        return;
-    };
-    if let Some(menu) = NSApplication::sharedApplication(mtm).mainMenu() {
-        walk(&menu);
-    }
 }
 
 /// Return the calling window's banner + tab descriptors, resolved by label. A tab a
@@ -2767,7 +2775,7 @@ fn scratch_landed(
 }
 
 /// Sleep Rex server `server`, the user having confirmed losing `accepted` (by name). A loss not
-/// among them asks again; Tab ▸ Sleep Server starts here with none.
+/// among them asks again; Rex ▸ Sleep Server starts here with none.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 fn server_sleep(
@@ -2780,7 +2788,7 @@ fn server_sleep(
 }
 
 /// Update Rex server `server` to Rex.app's newer one, the user having confirmed losing `accepted`
-/// (by name). A loss not among them asks again; Tab ▸ Update Rex Server starts here with none.
+/// (by name). A loss not among them asks again; Rex ▸ Update Rex Server starts here with none.
 #[cfg(target_os = "macos")]
 #[tauri::command]
 fn server_update(
@@ -2948,7 +2956,7 @@ fn view_rect_of(window: &tauri::WebviewWindow, rect: &RectArg) -> Option<surface
 #[cfg(target_os = "macos")]
 const DEFAULT_CONFIG: &str = include_str!("default-config.toml");
 
-/// Flips `tab_digit_keys` in the file (the Tab menu's Cycle Tabs toggle), seeding the starter
+/// Flips `tab_digit_keys` in the file (the Config menu's Cycle Tabs toggle), seeding the starter
 /// config first when there is none. The watcher's reload then applies it.
 #[cfg(target_os = "macos")]
 fn toggle_tab_digit_keys(path: &std::path::Path) -> Result<(), String> {
@@ -3337,7 +3345,7 @@ fn main() {
                 return;
             }
 
-            // Tab ▸ Cycle Tabs: save the flip; the watcher's reload rebuilds the menu. muda already
+            // Config ▸ Cycle Tabs: save the flip; the watcher's reload rebuilds the menu. muda already
             // flipped the tick, so a failed write rebuilds to undo it.
             if id == shell_core::menu::ids::TAB_DIGIT_CYCLE {
                 if let Err(e) = toggle_tab_digit_keys(&cfg_path) {
@@ -3512,7 +3520,7 @@ fn main() {
                 );
                 return;
             }
-            if id == MENU_TAB_SPLIT || id == MENU_TAB_SUSPEND || id == MENU_TAB_TERMINATE {
+            if id == MENU_TAB_SPLIT || id == MENU_SLEEP_PROJECT || id == MENU_TAB_TERMINATE {
                 // ⌘D / ⌘⇧S / ⌘⇧K act on the active tab. The chrome owns "which tab is active", so
                 // it drives the command on this event. Label-stamped + forMe()-filtered like every
                 // other per-window emit (emit_to leaks to sibling webviews).
@@ -3919,14 +3927,14 @@ mod tests {
     #[test]
     fn end_session_items_disable_with_their_reason_in_a_popout() {
         assert_eq!(
-            item_state(SUSPEND_TITLE, true, None),
-            (true, "Suspend Session".to_owned())
+            item_state(SLEEP_PROJECT_TITLE, true, None),
+            (true, "Sleep Project".to_owned())
         );
         assert_eq!(
             item_state(TERMINATE_TITLE, true, Some(END_SESSION_POPOUT)),
             (
                 false,
-                "Terminate Session… (dock the tab to end its session)".to_owned()
+                "Terminate Project… (dock the tab to end its session)".to_owned()
             )
         );
     }
@@ -3935,13 +3943,13 @@ mod tests {
     fn all_agents_items_disable_with_their_reason() {
         assert_eq!(
             item_state(AGENT_FORK_TITLE, false, None),
-            (false, "Fork Agent Tab".to_owned())
+            (false, "Fork Agent".to_owned())
         );
         assert_eq!(
             item_state(AGENT_SLEEP_TITLE, true, Some(ALL_AGENTS_MENU)),
             (
                 false,
-                "Sleep Agent Tab (Open the agent's project for this)".to_owned()
+                "Sleep Agent (Open the agent's project for this)".to_owned()
             )
         );
         assert_eq!(
@@ -3955,6 +3963,20 @@ mod tests {
         assert_eq!(end_session_why(false, false), None);
         assert_eq!(end_session_why(true, false), Some(END_SESSION_POPOUT));
         assert_eq!(end_session_why(false, true), Some(ALL_AGENTS_MENU));
+    }
+
+    #[test]
+    fn sleep_project_says_when_a_tab_cannot() {
+        assert_eq!(sleep_project_why(false, false, true), None);
+        assert_eq!(
+            sleep_project_why(true, false, true),
+            Some(END_SESSION_POPOUT)
+        );
+        assert_eq!(sleep_project_why(false, true, false), Some(ALL_AGENTS_MENU));
+        assert_eq!(
+            sleep_project_why(false, false, false),
+            Some("this tab has no suspend command")
+        );
     }
 
     #[cfg(target_os = "macos")]

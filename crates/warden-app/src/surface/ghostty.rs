@@ -1395,7 +1395,7 @@ unsafe fn is_window_cycle_chord(event: &NSEvent) -> bool {
 }
 
 /// True for ⌘W with any of ⇧ / ⌥ (`flags` an AppKit modifier mask, `unmodified` the event's
-/// `charactersIgnoringModifiers`): Close Tab / Pane, Close Project Tab and Close Window are
+/// `charactersIgnoringModifiers`): Close Tab / Pane, Close Project and Close Window are
 /// warden's menu's, and the combos with no warden item (⇧⌥⌘W) are kept from libghostty too,
 /// whose bindings on them close surfaces or windows. Matched by character, as the menu matches
 /// its own key equivalents. Neither `performKeyEquivalent:` nor `keyDown:` (`key_down_forwards`)

@@ -2030,7 +2030,7 @@ impl Registry {
             .collect()
     }
 
-    /// The active tab when its main pane holds agent tabs — where ⌘T, ⌘⇧T and Sleep Agent Tab act.
+    /// The active tab when its main pane holds agent tabs — where ⌘T, ⌘⇧T and Sleep Agent act.
     pub fn active_agent_tab(&self) -> Option<&str> {
         let id = self.active.as_deref()?;
         self.agent_request(id).map(|_| id)

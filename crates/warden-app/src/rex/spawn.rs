@@ -230,7 +230,7 @@ pub fn hub_changed(app: &AppHandle, server: Option<&str>) {
 /// refreshes both ([`hub_changed`]); a drop repaints the dots alone, since the sessions it last
 /// listed still exist. It never waits on `Reconnected` alone — a caller can restore a connection
 /// first, and then none is sent — which is why each open, ☠ and exit also refreshes. Each of the
-/// three, and Rex.app's server build being read, also re-syncs Tab ▸ Sleep Server and Update Rex
+/// three, and Rex.app's server build being read, also re-syncs Rex ▸ Sleep Server and Update Rex
 /// Server, which follow the connections.
 pub fn watch_presence(app: AppHandle) {
     let Some(hub) = app.try_state::<RexHub>().map(|h| h.inner().clone()) else {
