@@ -18,7 +18,7 @@ use super::attention::{self, Attention};
 use super::spawn::unix_now;
 use super::windows::{AgentState, BlockStatus, BlockedKind};
 use super::{budget_error, lock, HubEvent, RexHub, OPEN_BUDGET};
-use crate::registry::{AgentsOpened, PaneIdx, RexOpen};
+use crate::registry::{AgentsOpened, PaneIdx, RexOpen, RexTab, WindowSleep};
 use crate::ManagerState;
 
 /// Why an agent tab can't sleep, or closes for good: it never reported its resume command.
@@ -549,12 +549,20 @@ pub enum Slept {
     Unconfirmed(SleepPlan),
 }
 
+/// Remove one `name` from `names`; `false` if there is none.
+fn take(names: &mut Vec<String>, name: &str) -> bool {
+    let at = names.iter().position(|n| n == name);
+    at.map(|i| names.swap_remove(i)).is_some()
+}
+
 impl SleepPlan {
-    /// The losses not among `accepted` (names the user confirmed). Empty: go ahead.
+    /// The losses not among `accepted` (names the user confirmed, each good for one loss, since
+    /// two projects can share a title). Empty: go ahead.
     pub fn unconfirmed(&self, accepted: &[String]) -> Vec<&LossItem> {
+        let mut left = accepted.to_vec();
         self.lose
             .iter()
-            .filter(|l| !accepted.contains(&l.name))
+            .filter(|l| !take(&mut left, &l.name))
             .collect()
     }
 }
@@ -1578,21 +1586,6 @@ struct WasActive {
     leaned: Option<String>,
 }
 
-/// Every open window's Rex tabs' titles, by tab id (locks `ManagerState`).
-fn tab_titles(app: &AppHandle) -> std::collections::HashMap<String, String> {
-    let st = app.state::<ManagerState>();
-    let m = st.lock();
-    m.windows
-        .values()
-        .flat_map(|ws| {
-            ws.registry
-                .rex_tabs()
-                .into_iter()
-                .filter_map(|(id, _)| Some((id.clone(), ws.registry.tab_title(&id)?)))
-        })
-        .collect()
-}
-
 /// [`sleep_server`] or [`update_server`], as `after` says.
 fn stop_flow(
     app: &AppHandle,
@@ -1614,7 +1607,19 @@ fn stop_flow(
         AfterStop::Update => hub.update_status(server).map(Some),
     }
     .map_err(|why| format!("Rex server {server}: {why}"))?;
-    let titles = tab_titles(app);
+    let titles: std::collections::HashMap<String, String> = {
+        let st = app.state::<ManagerState>();
+        let m = st.lock();
+        m.windows
+            .values()
+            .flat_map(|ws| {
+                ws.registry
+                    .rex_tabs()
+                    .into_iter()
+                    .filter_map(|(id, _)| Some((id.clone(), ws.registry.tab_title(&id)?)))
+            })
+            .collect()
+    };
     let (app, label, server) = (app.clone(), label.to_owned(), server.to_owned());
     let accepted = accepted.to_vec();
     worker("warden-server-sleep", move || {
@@ -1774,16 +1779,18 @@ fn end_project(
     }
 }
 
-/// Window `label`'s title and what sleeping every project in it would do (main thread; locks
-/// `ManagerState`). `None` for a label with no window. A Rex tab runs while a session of its does
+/// The plain tabs whose `suspend` a window's sleep is running, which still read as running until
+/// it ends: sleeping the window again leaves them be.
+static SUSPENDING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Window `label`'s title and what sleeping every project in it would do (locks `ManagerState`).
+/// `None` for a label with no window. A Rex tab runs while a session of its does
 /// ([`RexHub::tab_alive`]), a plain one while its terminal stands in any window or its probe
 /// reads a session.
-pub fn window_sleep_of(
-    app: &AppHandle,
-    label: &str,
-) -> Option<(String, crate::registry::WindowSleep)> {
+pub fn window_sleep_of(app: &AppHandle, label: &str) -> Option<(String, WindowSleep)> {
     let st = app.state::<ManagerState>();
     let hub = app.try_state::<RexHub>();
+    let suspending = lock(&SUSPENDING).clone();
     let m = st.lock();
     let ws = m.windows.get(label)?;
     let presence = m.presence_cache.snapshot(label);
@@ -1792,8 +1799,9 @@ pub fn window_sleep_of(
     let running = |id: &str| match rex.contains(id) {
         true => hub.as_ref().is_some_and(|h| h.tab_alive(id)),
         false => {
-            presence.get(id) == Some(&crate::probe::Presence::Present)
-                || m.windows.values().any(|w| w.registry.tab_live(id))
+            !suspending.iter().any(|s| s == id)
+                && (presence.get(id) == Some(&crate::probe::Presence::Present)
+                    || m.windows.values().any(|w| w.registry.tab_live(id)))
         }
     };
     Some((ws.title.clone(), ws.registry.window_sleep(&running)))
@@ -1801,17 +1809,90 @@ pub fn window_sleep_of(
 
 /// Why sleeping every project of a window can't start: nothing in it to sleep, or an update under
 /// way on a server it would sleep on.
-pub fn window_sleep_why(
-    app: &AppHandle,
-    what: &crate::registry::WindowSleep,
-) -> Option<&'static str> {
+pub fn window_sleep_why(app: &AppHandle, what: &WindowSleep) -> Option<&'static str> {
     let hub = app.try_state::<RexHub>();
-    let updating = |s: &String| hub.as_ref().is_some_and(|h| h.is_updating(s));
+    let updating = |t: &RexTab| hub.as_ref().is_some_and(|h| h.is_updating(&t.server));
     what.why()
-        .or_else(|| what.rex.keys().any(updating).then_some(UPDATING))
+        .or_else(|| what.rex.iter().any(updating).then_some(UPDATING))
 }
 
-/// The one plan `plans` (a window's, one per server) make together.
+/// One project of a window's sleep, planned.
+struct TabSleep {
+    tab: RexTab,
+    plan: SleepPlan,
+}
+
+/// A project that couldn't sleep, and why.
+type TabFailure = (RexTab, RexError);
+
+/// Plan each of `tabs` with `plan`, keeping the ones that fail apart so the rest still sleep. A
+/// server that didn't answer for one tab isn't asked about its others: each could wait out a
+/// timeout.
+fn plan_tabs(
+    tabs: &[RexTab],
+    plan: impl Fn(&RexTab) -> Result<SleepPlan, RexError>,
+) -> (Vec<TabSleep>, Vec<TabFailure>) {
+    let mut planned = Vec::new();
+    let mut failed: Vec<TabFailure> = Vec::new();
+    for tab in tabs {
+        let down = failed.iter().find(|(t, e)| {
+            let silent = matches!(
+                e,
+                RexError::Unreachable | RexError::Closed(_) | RexError::Timeout
+            );
+            t.server == tab.server && silent
+        });
+        let got = match down {
+            Some((_, e)) => Err(e.clone()),
+            None => plan(tab),
+        };
+        match got {
+            Ok(plan) => planned.push(TabSleep {
+                tab: tab.clone(),
+                plan,
+            }),
+            Err(e) => failed.push((tab.clone(), e)),
+        }
+    }
+    (planned, failed)
+}
+
+/// Sleep each planned project with `sleep`, whatever happens to the others: the plans to confirm
+/// again, for losses found just before their sessions ended, and the failures.
+fn sleep_tabs(
+    planned: &[TabSleep],
+    sleep: impl Fn(&TabSleep) -> Result<Slept, RexError>,
+) -> (Vec<SleepPlan>, Vec<TabFailure>) {
+    let (mut again, mut failed) = (Vec::new(), Vec::new());
+    for t in planned {
+        match sleep(t) {
+            Ok(Slept::Done) => {}
+            Ok(Slept::Unconfirmed(now)) => again.push(now),
+            Err(e) => failed.push((t.tab.clone(), e)),
+        }
+    }
+    (again, failed)
+}
+
+/// The error bar's line for the projects that couldn't sleep, those sharing a server and a reason
+/// together. `None` when all did.
+fn window_failures_message(failed: &[TabFailure]) -> Option<String> {
+    let mut by: Vec<(String, Vec<&str>)> = Vec::new();
+    for (tab, e) in failed {
+        let why = format!("on Rex server {}: {e}", tab.server);
+        match by.iter_mut().find(|(w, _)| *w == why) {
+            Some((_, titles)) => titles.push(&tab.title),
+            None => by.push((why, vec![&tab.title])),
+        }
+    }
+    let lines: Vec<String> = by
+        .iter()
+        .map(|(why, titles)| format!("couldn't sleep {} {why}", titles.join(", ")))
+        .collect();
+    (!lines.is_empty()).then(|| lines.join(". "))
+}
+
+/// The one plan `plans` (a window's, one per project) make together.
 fn window_plan<'a>(plans: impl IntoIterator<Item = &'a SleepPlan>) -> SleepPlan {
     let mut all = SleepPlan::default();
     for p in plans {
@@ -1828,132 +1909,113 @@ fn window_unconfirmed(plan: &SleepPlan, stays: &[String], accepted: &[String]) -
 }
 
 /// Sleep every running project in window `label` (main thread), those out in a pop-out included:
-/// [`sleep_project`]'s flow over all its Rex tabs, one plan per server, and each running plain
-/// tab's `suspend`. Every server is planned before anything sleeps, and one confirm lists every
-/// loss and every tab that keeps running, unless all are among `accepted`.
+/// [`sleep_project`]'s flow over each of its Rex tabs, and each running plain tab's `suspend`.
+/// Every project is planned before anything sleeps, and one confirm lists every loss and every
+/// tab that keeps running, unless all are among `accepted`. A project that can't be planned or
+/// slept is named in the error bar, and the others still sleep.
 pub fn sleep_window(app: &AppHandle, label: &str, accepted: &[String]) -> Result<(), String> {
     let (title, what) = window_sleep_of(app, label).ok_or("that window has closed")?;
     if let Some(why) = window_sleep_why(app, &what) {
         return Err(format!("couldn't sleep {title}: {why}"));
     }
-    let names = tab_titles(app);
     let (app, label) = (app.clone(), label.to_owned());
     let accepted = accepted.to_vec();
     worker("warden-window-sleep", move || {
-        let named = |k: &str| names.get(k).cloned();
-        let planned: Result<Vec<ServerSleep>, String> = what
-            .rex
-            .iter()
-            .map(|(server, panes)| {
-                let plan = match (
-                    app.try_state::<RexHub>(),
-                    app.try_state::<Mutex<AgentStore>>(),
-                ) {
-                    (Some(hub), Some(store)) => {
-                        hub.plan_project_sleep(&store, server, panes, &named)
-                    }
-                    _ => Err(RexError::Unreachable),
-                };
-                plan.map(|plan| ServerSleep {
-                    server: server.clone(),
-                    panes: panes.clone(),
-                    plan,
-                })
-                .map_err(|e| format!("couldn't sleep {title} on Rex server {server}: {e}"))
-            })
-            .collect();
-        let main = app.clone();
-        let _ = app.run_on_main_thread(move || match planned {
-            Err(e) => fail(&main, &label, &e),
-            Ok(servers) => {
-                let plan = window_plan(servers.iter().map(|s| &s.plan));
-                if window_unconfirmed(&plan, &what.stays, &accepted) {
-                    let asked = Asleep::Window {
-                        title: &title,
-                        stays: &what.stays,
-                    };
-                    return confirm(&main, &label, asked, &plan);
+        let (planned, failed) = plan_tabs(&what.rex, |t| {
+            let named = |k: &str| (k == t.id).then(|| t.title.clone());
+            match (
+                app.try_state::<RexHub>(),
+                app.try_state::<Mutex<AgentStore>>(),
+            ) {
+                (Some(hub), Some(store)) => {
+                    hub.plan_project_sleep(&store, &t.server, &t.panes, &named)
                 }
-                let_go_tabs(&main, |reg| {
-                    let commands = what.commands.iter().map(|(id, ..)| id);
-                    let ids = what.tabs.iter().chain(commands);
-                    ids.filter(|id| reg.holds_tab(id)).cloned().collect()
-                });
-                for (id, dir, title, cmd) in &what.commands {
-                    let (label, id) = (label.clone(), id.clone());
-                    let (dir, title, cmd) = (dir.clone(), title.clone(), cmd.clone());
-                    std::thread::spawn(move || {
-                        crate::probe::run_end(&cmd, &dir, &title);
-                        crate::probe::bump_tab_await(&label, &id, crate::probe::Await::Down);
-                    });
-                }
-                end_window(&main, label, title, what, servers, names);
+                _ => Err(RexError::Unreachable),
             }
+        });
+        let main = app.clone();
+        let _ = app.run_on_main_thread(move || {
+            let plan = window_plan(planned.iter().map(|t| &t.plan));
+            let sleeps = !planned.is_empty() || !what.commands.is_empty();
+            if sleeps && window_unconfirmed(&plan, &what.stays, &accepted) {
+                let asked = Asleep::Window {
+                    title: &title,
+                    stays: &what.stays,
+                };
+                return confirm(&main, &label, asked, &plan);
+            }
+            let_go_tabs(&main, |reg| {
+                let rex = planned.iter().map(|t| &t.tab.id);
+                let ids = rex.chain(what.commands.iter().map(|(id, ..)| id));
+                ids.filter(|id| reg.holds_tab(id)).cloned().collect()
+            });
+            for (id, dir, title, cmd) in what.commands {
+                let label = label.clone();
+                lock(&SUSPENDING).push(id.clone());
+                std::thread::spawn(move || {
+                    crate::probe::run_end(&cmd, &dir, &title);
+                    take(&mut lock(&SUSPENDING), &id);
+                    crate::probe::bump_tab_await(&label, &id, crate::probe::Await::Down);
+                });
+            }
+            end_window(&main, label, title, what.stays, planned, failed);
         });
     })
 }
 
-/// One server's part of a window's sleep: its pane keys and their plan.
-struct ServerSleep {
-    server: String,
-    panes: Vec<String>,
-    plan: SleepPlan,
-}
-
-/// Sleep window `label`'s projects as `servers` say on a worker, one server after another, then
-/// repaint them (main thread). A server that fails is named in the window's banner and the rest
-/// still sleep; losses found just before the sessions end ask again, in one confirm.
+/// Sleep window `label`'s `planned` projects on a worker, one after another, then repaint them
+/// (main thread). Those that fail join `failed` in the window's banner; losses found just before
+/// a project's sessions end ask again, in one confirm.
 fn end_window(
     app: &AppHandle,
     label: String,
     title: String,
-    what: crate::registry::WindowSleep,
-    servers: Vec<ServerSleep>,
-    names: std::collections::HashMap<String, String>,
+    stays: Vec<String>,
+    planned: Vec<TabSleep>,
+    mut failed: Vec<TabFailure>,
 ) {
     let started = worker("warden-window-end", {
         let (app, label) = (app.clone(), label.clone());
         move || {
-            let named = |k: &str| names.get(k).cloned();
-            let (mut again, mut failed) = (Vec::new(), Vec::new());
-            for s in &servers {
-                let slept = match (
+            let (again, more) = sleep_tabs(&planned, |t| {
+                let named = |k: &str| (k == t.tab.id).then(|| t.tab.title.clone());
+                match (
                     app.try_state::<RexHub>(),
                     app.try_state::<Mutex<AgentStore>>(),
                 ) {
                     (Some(hub), Some(store)) => {
-                        hub.sleep_project(&store, &s.server, &s.panes, &s.plan, &named)
+                        hub.sleep_project(&store, &t.tab.server, &t.tab.panes, &t.plan, &named)
                     }
                     _ => Err(RexError::Unreachable),
-                };
-                match slept {
-                    Ok(Slept::Done) => {}
-                    Ok(Slept::Unconfirmed(now)) => again.push(now),
-                    Err(e) => failed.push(format!("Rex server {}: {e}", s.server)),
                 }
-            }
+            });
+            failed.extend(more);
             let main = app.clone();
             let _ = app.run_on_main_thread(move || {
                 if !again.is_empty() {
                     let asked = Asleep::Window {
                         title: &title,
-                        stays: &what.stays,
+                        stays: &stays,
                     };
                     confirm(&main, &label, asked, &window_plan(&again));
                 }
-                if !failed.is_empty() {
-                    let e = failed.join("; ");
-                    fail(&main, &label, &format!("couldn't sleep {title}: {e}"));
+                if let Some(message) = window_failures_message(&failed) {
+                    fail(&main, &label, &message);
                 }
-                for id in &what.tabs {
-                    emit_agents(&main, id);
+                let mut servers: Vec<&str> =
+                    planned.iter().map(|t| t.tab.server.as_str()).collect();
+                servers.sort_unstable();
+                servers.dedup();
+                for t in &planned {
+                    emit_agents(&main, &t.tab.id);
                 }
-                for s in &servers {
-                    super::spawn::hub_changed(&main, Some(&s.server));
+                for s in servers {
+                    super::spawn::hub_changed(&main, Some(s));
                 }
                 crate::sync_agent_menu(&main);
-                for id in &what.tabs {
-                    crate::probe::bump_tab_await(&label, id, crate::probe::Await::Down);
+                for t in &planned {
+                    let down = crate::probe::Await::Down;
+                    crate::probe::bump_tab_await(&label, &t.tab.id, down);
                 }
             });
         }
@@ -5091,24 +5153,85 @@ mod tests {
         )]);
         hub.agent_op(&s, &open(None), &AgentOp::Refresh, 7)
             .expect("attach");
-        let panes = [
-            t_panes(),
-            vec!["u".into(), crate::registry::secondary_id("u")],
-        ]
-        .concat();
-        let plan = hub
-            .plan_project_sleep(&s, "local", &panes, &title)
-            .expect("plan");
-        assert_eq!(plan.sleep, ["a"]);
-        assert_eq!(
-            hub.sleep_project(&s, "local", &panes, &plan, &title)
-                .expect("sleep"),
-            super::Slept::Done
-        );
+        let tabs = ["t", "u"].map(|id| rex_tab(id, "local"));
+        let (planned, failed) = super::plan_tabs(&tabs, |t| {
+            hub.plan_project_sleep(&s, &t.server, &t.panes, &title)
+        });
+        assert!(failed.is_empty());
+        assert_eq!(planned[0].plan.sleep, ["a"]);
+        let (again, failed) = super::sleep_tabs(&planned, |t| {
+            hub.sleep_project(&s, &t.tab.server, &t.tab.panes, &t.plan, &title)
+        });
+        assert!(again.is_empty() && failed.is_empty());
         assert_eq!(f.requests_for("session.destroy").len(), 2);
         assert_eq!(state_of(&s, "a").unwrap().state, RecordState::Asleep);
         assert!(!hub.tab_alive("t") && !hub.tab_alive("u"));
         assert!(hub.tab_alive("v"), "a tab not in the window runs on");
+    }
+
+    fn rex_tab(id: &str, server: &str) -> crate::registry::RexTab {
+        crate::registry::RexTab {
+            id: id.into(),
+            title: id.to_uppercase(),
+            server: server.into(),
+            panes: vec![id.into(), crate::registry::secondary_id(id)],
+        }
+    }
+
+    #[test]
+    fn a_server_that_is_down_is_named_and_the_others_still_sleep() {
+        use super::{plan_tabs, sleep_tabs, window_failures_message, SleepPlan, Slept};
+        use std::cell::RefCell;
+        let tabs = [
+            rex_tab("a", "box"),
+            rex_tab("b", "local"),
+            rex_tab("c", "box"),
+            rex_tab("d", "local"),
+        ];
+        let asked = RefCell::new(Vec::new());
+        let (planned, mut failed) = plan_tabs(&tabs, |t| {
+            asked.borrow_mut().push(t.id.clone());
+            match t.server.as_str() {
+                "box" => Err(rex_client::RexError::Unreachable),
+                _ => Ok(SleepPlan::default()),
+            }
+        });
+        assert_eq!(*asked.borrow(), ["a", "b", "d"], "box is asked once");
+        let slept = RefCell::new(Vec::new());
+        let (again, more) = sleep_tabs(&planned, |t| {
+            slept.borrow_mut().push(t.tab.id.clone());
+            match t.tab.id.as_str() {
+                "b" => Err(rex_client::RexError::Protocol("busy".into())),
+                _ => Ok(Slept::Done),
+            }
+        });
+        assert_eq!(*slept.borrow(), ["b", "d"], "one failing stops no other");
+        assert!(again.is_empty());
+        failed.extend(more);
+        assert_eq!(
+            window_failures_message(&failed).as_deref(),
+            Some(
+                "couldn't sleep A, C on Rex server box: Rex server unreachable. \
+                 couldn't sleep B on Rex server local: Rex protocol error: busy"
+            )
+        );
+        assert_eq!(window_failures_message(&[]), None);
+    }
+
+    #[test]
+    fn a_confirmed_name_covers_one_loss() {
+        use super::{LossItem, LossKind, SleepPlan};
+        let api = LossItem {
+            kind: LossKind::Agent,
+            name: "api · b".into(),
+        };
+        let plan = SleepPlan {
+            sleep: vec![],
+            lose: vec![api.clone(), api],
+        };
+        let one = ["api · b".to_owned()];
+        assert_eq!(plan.unconfirmed(&one).len(), 1);
+        assert!(plan.unconfirmed(&[one.clone(), one].concat()).is_empty());
     }
 
     #[test]

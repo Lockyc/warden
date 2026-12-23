@@ -22,13 +22,20 @@ pub enum EndTarget {
     RexSleep { server: String, panes: Vec<String> },
 }
 
+/// A Rex tab to sleep: its id, title and pane keys on `server`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RexTab {
+    pub id: String,
+    pub title: String,
+    pub server: String,
+    pub panes: Vec<String>,
+}
+
 /// How a window's running tabs sleep ([`Registry::window_sleep`]).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WindowSleep {
-    /// The running Rex tabs' pane keys, by server.
-    pub rex: std::collections::BTreeMap<String, Vec<String>>,
-    /// The running Rex tabs' ids.
-    pub tabs: Vec<String>,
+    /// The running Rex tabs.
+    pub rex: Vec<RexTab>,
     /// The running plain tabs' `suspend` commands: `(tab id, dir, title, cmd)`.
     pub commands: Vec<(String, PathBuf, String, String)>,
     /// The titles of the running plain tabs with no `suspend`, which keep running.
@@ -38,7 +45,7 @@ pub struct WindowSleep {
 impl WindowSleep {
     /// Why there is nothing here to sleep, if there isn't.
     pub fn why(&self) -> Option<&'static str> {
-        match (&self.tabs[..], &self.commands[..], &self.stays[..]) {
+        match (&self.rex[..], &self.commands[..], &self.stays[..]) {
             ([], [], []) => Some("nothing is running"),
             ([], [], _) => Some("no running tab here has a suspend command"),
             _ => None,
@@ -2278,8 +2285,12 @@ impl Registry {
             }
             match t.end_target(EndSession::Suspend) {
                 Some(EndTarget::RexSleep { server, panes }) => {
-                    out.rex.entry(server).or_default().extend(panes);
-                    out.tabs.push(t.id.clone());
+                    out.rex.push(RexTab {
+                        id: t.id.clone(),
+                        title: t.title.clone(),
+                        server,
+                        panes,
+                    });
                 }
                 Some(EndTarget::Command(dir, title, cmd)) => {
                     out.commands.push((t.id.clone(), dir, title, cmd));
@@ -4216,15 +4227,20 @@ mod tests {
             let _ = r.add(&s, false);
         }
         let got = r.window_sleep(&|id| id != "cold");
-        let panes = |id: &str| vec![id.to_owned(), secondary_id(id)];
+        let tab = |id: &str, server: &str| RexTab {
+            id: id.into(),
+            title: id.into(),
+            server: server.into(),
+            panes: vec![id.to_owned(), secondary_id(id)],
+        };
         assert_eq!(
             got.rex,
-            std::collections::BTreeMap::from([
-                ("box".to_owned(), panes("two")),
-                ("local".to_owned(), [panes("one"), panes("three")].concat()),
-            ])
+            [
+                tab("one", "local"),
+                tab("two", "box"),
+                tab("three", "local")
+            ]
         );
-        assert_eq!(got.tabs, ["one", "two", "three"]);
         assert_eq!(
             got.commands,
             [(
@@ -4245,7 +4261,7 @@ mod tests {
         s.server = Some("local".into());
         r.add(&s, false).unwrap();
         r.stand_placeholder("out");
-        assert_eq!(r.window_sleep(&|_| true).tabs, ["out"]);
+        assert_eq!(r.window_sleep(&|_| true).rex[0].id, "out");
     }
 
     #[test]

@@ -246,10 +246,10 @@ struct ServerItems {
 }
 
 /// Enable Sleep All Projects while the window it would act on has a project to sleep, else disable
-/// it with the reason. Runs with [`sync_agent_menu`] and [`sync_server_menu`]; locks
-/// `ManagerState`, so callers must not hold it.
+/// it with the reason. Runs with [`sync_agent_menu`] and [`sync_server_menu`], and whenever a
+/// presence dot changes (`probe.rs`); locks `ManagerState`, so callers must not hold it.
 #[cfg(target_os = "macos")]
-fn sync_sleep_window(app: &tauri::AppHandle) {
+pub(crate) fn sync_sleep_window(app: &tauri::AppHandle) {
     use tauri::Manager;
     let Some(menu) = app.try_state::<ServerMenu>() else {
         return;

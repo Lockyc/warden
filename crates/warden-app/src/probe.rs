@@ -621,12 +621,32 @@ fn emit_states(app: &AppHandle, label: &str, states: serde_json::Map<String, ser
 
 /// Emit tab `id` of window `label`'s presence as a single-entry `warden:session-state` (see
 /// `emit_states`) to each of its rows ([`tab_rows`]): a pop-out's (`origin`) tab dots its
-/// origin's placeholder row too, which no probe of the origin's own covers.
+/// origin's placeholder row too, which no probe of the origin's own covers. Every presence change
+/// comes through here, so it also re-syncs Sleep All Projects ([`queue_menu_sync`]).
 fn emit_one(app: &AppHandle, label: &str, id: &str, origin: Option<&PopOrigin>, on: Presence) {
     for (label, id) in tab_rows(label, id, origin) {
         let mut states = serde_json::Map::new();
         states.insert(id.to_string(), serde_json::json!(on));
         emit_states(app, label, states);
+    }
+    queue_menu_sync(app);
+}
+
+/// Re-sync the menu item that counts running tabs (`main.rs::sync_sleep_window`) on the main
+/// thread, once for however many dots change before it runs.
+fn queue_menu_sync(app: &AppHandle) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    static QUEUED: AtomicBool = AtomicBool::new(false);
+    if QUEUED.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let main = app.clone();
+    let queued = app.run_on_main_thread(move || {
+        QUEUED.store(false, Ordering::Release);
+        crate::sync_sleep_window(&main);
+    });
+    if queued.is_err() {
+        QUEUED.store(false, Ordering::Release);
     }
 }
 
