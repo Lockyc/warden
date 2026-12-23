@@ -222,9 +222,17 @@ const MENU_SLEEP_SERVER: &str = "warden:sleep-server:";
 const MENU_UPDATE_SERVER: &str = "warden:update-server";
 const UPDATE_SERVER_TITLE: &str = "Update Rex Server";
 
+/// Window ▸ Sleep All Projects (⌥⇧⌘S): every running project in the focused window, a pop-out's
+/// origin's ([`rex::lifecycle::sleep_window`]).
+const MENU_SLEEP_WINDOW: &str = "warden:sleep-window";
+const SLEEP_WINDOW_TITLE: &str = "Sleep All Projects";
+/// Why Sleep All Projects can't act with no window focused, or with a pop-out whose window has
+/// closed.
+const NO_WINDOW: &str = "open a window first";
+
 /// The Sleep Server items by server and the Update Rex Server item, kept from the last menu build
 /// so their enabled state and reason follow the hub's connections without a rebuild
-/// ([`sync_server_menu`]).
+/// ([`sync_server_menu`]), and Sleep All Projects ([`sync_sleep_window`]).
 #[cfg(target_os = "macos")]
 #[derive(Default)]
 struct ServerMenu(std::sync::Mutex<ServerItems>);
@@ -234,6 +242,40 @@ struct ServerMenu(std::sync::Mutex<ServerItems>);
 struct ServerItems {
     sleep: Vec<(String, tauri::menu::MenuItem<tauri::Wry>)>,
     update: Option<tauri::menu::MenuItem<tauri::Wry>>,
+    window: Option<tauri::menu::MenuItem<tauri::Wry>>,
+}
+
+/// Enable Sleep All Projects while the window it would act on has a project to sleep, else disable
+/// it with the reason. Runs with [`sync_agent_menu`] and [`sync_server_menu`]; locks
+/// `ManagerState`, so callers must not hold it.
+#[cfg(target_os = "macos")]
+fn sync_sleep_window(app: &tauri::AppHandle) {
+    use tauri::Manager;
+    let Some(menu) = app.try_state::<ServerMenu>() else {
+        return;
+    };
+    let item = {
+        let items = menu.0.lock().unwrap_or_else(|e| e.into_inner());
+        items.window.clone()
+    };
+    let Some(item) = item else {
+        return;
+    };
+    let target = focused_label(app).and_then(|label| {
+        let home = app.state::<ManagerState>().lock().origin_home(&label);
+        match home {
+            Some(manager::ReturnTarget::Open(origin)) => Some(origin),
+            Some(manager::ReturnTarget::Reopen(_)) => None,
+            None => Some(label),
+        }
+    });
+    let why = match target.and_then(|l| rex::lifecycle::window_sleep_of(app, &l)) {
+        Some((_, what)) => rex::lifecycle::window_sleep_why(app, &what),
+        None => Some(NO_WINDOW),
+    };
+    let (enabled, text) = item_state(SLEEP_WINDOW_TITLE, true, why);
+    let _ = item.set_enabled(enabled);
+    let _ = item.set_text(text);
 }
 
 /// The Rex.app server build last announced by a banner ([`announce_update`]), by build time.
@@ -270,6 +312,7 @@ fn rex_servers(app: &tauri::AppHandle) -> Vec<String> {
 #[cfg(target_os = "macos")]
 pub(crate) fn sync_server_menu(app: &tauri::AppHandle) {
     use tauri::Manager;
+    sync_sleep_window(app);
     let (Some(menu), Some(hub)) = (
         app.try_state::<ServerMenu>(),
         app.try_state::<rex::RexHub>(),
@@ -485,6 +528,7 @@ fn focused_split(app: &tauri::AppHandle) -> Option<Result<pane_menu::SplitKind, 
 pub(crate) fn sync_agent_menu(app: &tauri::AppHandle) {
     use rex::lifecycle::{agent_move, agent_step, Step};
     use tauri::Manager;
+    sync_sleep_window(app);
     let Some(menu) = app.try_state::<AgentMenu>() else {
         return;
     };
@@ -786,7 +830,7 @@ impl ManagerState {
 
 /// Build and install the app menu: shell-core's App, Edit, View, Tab, Config and Window submenus,
 /// with warden's pane items as the View submenu's group, its session items as the Tab submenu's,
-/// and Reopen Last Closed (⌘⇧T) spliced into the Window submenu, plus warden's own Agent and Rex
+/// and Reopen Last Closed (⌘⇧T) and Sleep All Projects (⌥⇧⌘S) spliced into the Window submenu, plus warden's own Agent and Rex
 /// submenus. `mode` picks the digit chords inside `build_tab_menu`. Edit's Copy / Paste / Select All reach a focused terminal
 /// through its view's `copy:` / `paste:` / `selectAll:` (`surface/ghostty.rs`).
 ///
@@ -933,7 +977,9 @@ fn build_app_menu(
         .build(app)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let window_menu = &spine.submenus[2];
-    window_menu.insert_items(&[&reopen_last, &sep], 0)?;
+    // Enabled and named by `sync_sleep_window`.
+    let sleep_window_item = disabled(MENU_SLEEP_WINDOW, SLEEP_WINDOW_TITLE, "Alt+Shift+Cmd+KeyS")?;
+    window_menu.insert_items(&[&reopen_last, &sleep_window_item, &sep], 0)?;
 
     let menu = MenuBuilder::new(app)
         .items(&[
@@ -974,6 +1020,7 @@ fn build_app_menu(
         *keep.0.lock().unwrap_or_else(|e| e.into_inner()) = ServerItems {
             sleep: server_items,
             update: Some(update_server_item),
+            window: Some(sleep_window_item),
         };
     }
     Ok(())
@@ -2813,6 +2860,16 @@ fn project_sleep(
     rex::lifecycle::sleep_project(window.app_handle(), window.label(), &id, &accepted)
 }
 
+/// Sleep every running project in the calling window, the user having confirmed `accepted` (the
+/// names of what ends for good and of what keeps running). A name not among them asks again;
+/// Window ▸ Sleep All Projects starts here with none.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+fn window_sleep(window: tauri::WebviewWindow, accepted: Vec<String>) -> Result<(), String> {
+    use tauri::Manager;
+    rex::lifecycle::sleep_window(window.app_handle(), window.label(), &accepted)
+}
+
 /// Re-scan every window's project-tree roots and reconcile:
 /// projects that appeared/vanished on disk surface as tab add/remove, without a
 /// config-file edit. Diffs the freshly-expanded config against what's on screen
@@ -3473,14 +3530,14 @@ fn main() {
                 let m = st.lock();
                 Some(m.windows.get(l)?.origin.as_ref()?.label.clone())
             };
-            // Sleep Server ▸ <server> and Update Rex Server: the focused window confirms any loss
+            // Sleep Server ▸ <server>, Update Rex Server and Sleep All Projects: the focused
+            // window confirms any loss
             // — a pop-out's origin, raised, since a pop-out's page anchors the confirm on an agent
             // list it may not show.
-            let server_stop = match id.strip_prefix(MENU_SLEEP_SERVER) {
-                Some(server) => Some((server, false)),
-                None => (id == MENU_UPDATE_SERVER).then_some((rex::server::LOCAL, true)),
-            };
-            if let Some((server, update)) = server_stop {
+            if id.starts_with(MENU_SLEEP_SERVER)
+                || id == MENU_UPDATE_SERVER
+                || id == MENU_SLEEP_WINDOW
+            {
                 let home = app.state::<ManagerState>().lock().origin_home(&label);
                 let label = match home {
                     Some(manager::ReturnTarget::Open(origin)) => {
@@ -3498,9 +3555,12 @@ fn main() {
                     }
                     None => label,
                 };
-                let started = match update {
-                    true => rex::lifecycle::update_server(app, &label, server, &[]),
-                    false => rex::lifecycle::sleep_server(app, &label, server, &[]),
+                let started = match id.strip_prefix(MENU_SLEEP_SERVER) {
+                    Some(server) => rex::lifecycle::sleep_server(app, &label, server, &[]),
+                    None if id == MENU_UPDATE_SERVER => {
+                        rex::lifecycle::update_server(app, &label, rex::server::LOCAL, &[])
+                    }
+                    None => rex::lifecycle::sleep_window(app, &label, &[]),
                 };
                 if let Err(message) = started {
                     let _ = app.emit_to(
@@ -3581,7 +3641,8 @@ fn main() {
             agent_clear_closed,
             server_sleep,
             server_update,
-            project_sleep
+            project_sleep,
+            window_sleep
         ])
         .setup(|app| {
             #[cfg(target_os = "macos")]

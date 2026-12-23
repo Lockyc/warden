@@ -22,6 +22,30 @@ pub enum EndTarget {
     RexSleep { server: String, panes: Vec<String> },
 }
 
+/// How a window's running tabs sleep ([`Registry::window_sleep`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct WindowSleep {
+    /// The running Rex tabs' pane keys, by server.
+    pub rex: std::collections::BTreeMap<String, Vec<String>>,
+    /// The running Rex tabs' ids.
+    pub tabs: Vec<String>,
+    /// The running plain tabs' `suspend` commands: `(tab id, dir, title, cmd)`.
+    pub commands: Vec<(String, PathBuf, String, String)>,
+    /// The titles of the running plain tabs with no `suspend`, which keep running.
+    pub stays: Vec<String>,
+}
+
+impl WindowSleep {
+    /// Why there is nothing here to sleep, if there isn't.
+    pub fn why(&self) -> Option<&'static str> {
+        match (&self.tabs[..], &self.commands[..], &self.stays[..]) {
+            ([], [], []) => Some("nothing is running"),
+            ([], [], _) => Some("no running tab here has a suspend command"),
+            _ => None,
+        }
+    }
+}
+
 /// A Rex pane's session to find or create — `RexHub::ensure_session`'s arguments — and the token
 /// its answer carries back to [`Registry::rex_opened`]. A main pane holding agents (`agents`) is
 /// opened by `RexHub::open_agents` instead, which reads `resume`; a split pane by
@@ -2236,6 +2260,41 @@ impl Registry {
         self.tabs.iter().find(|t| t.id == id)?.end_target(how)
     }
 
+    /// How each of this window's tabs `running` picks (by id) sleeps, in sidebar order: the tabs
+    /// out in a pop-out included, through their placeholders. All Agents has no session of its
+    /// own, and an unclaimed row's session is no project of this window's, so neither is here.
+    pub fn window_sleep(&self, running: &dyn Fn(&str) -> bool) -> WindowSleep {
+        let mut out = WindowSleep::default();
+        for t in &self.tabs {
+            let spec = &t.primary.spec;
+            let project = t.id != ALL_AGENTS_ID
+                && !crate::rex::unclaimed::is_unclaimed(
+                    &spec.id,
+                    &spec.dir,
+                    spec.server.as_deref(),
+                );
+            if !project || !running(&t.id) {
+                continue;
+            }
+            match t.end_target(EndSession::Suspend) {
+                Some(EndTarget::RexSleep { server, panes }) => {
+                    out.rex.entry(server).or_default().extend(panes);
+                    out.tabs.push(t.id.clone());
+                }
+                Some(EndTarget::Command(dir, title, cmd)) => {
+                    out.commands.push((t.id.clone(), dir, title, cmd));
+                }
+                Some(EndTarget::Rex(_)) | None => out.stays.push(t.title.clone()),
+            }
+        }
+        out
+    }
+
+    /// Whether tab `id` has a terminal standing in this window.
+    pub fn tab_live(&self, id: &str) -> bool {
+        self.tabs.iter().any(|t| t.id == id && t.live())
+    }
+
     /// Restart tab `id`'s session by typing its startup command into the **live** shell and
     /// submitting it (`TerminalSurface::run_command` — text inject + a real Enter keypress) — the
     /// runtime twin of how the tab launched. Preserves the terminal/scrollback (no respawn). Returns
@@ -4130,6 +4189,74 @@ mod tests {
         );
         assert_eq!(r.end_target("t1", EndSession::Suspend), None); // no suspend command
         assert_eq!(r.end_target("nope", EndSession::Destroy), None); // unknown id
+    }
+
+    #[test]
+    fn window_sleep_sorts_tabs_by_how_they_end() {
+        let mut r = Registry::new(std::ptr::null_mut(), rect());
+        r.add_all_agents();
+        let rex = |id: &str, server: &str| {
+            let mut s = spec(id, "/tmp");
+            s.server = Some(server.into());
+            s
+        };
+        let mut plain = spec("plain", "/tmp/a");
+        plain.suspend = Some("suspend {title}".into());
+        let mut unclaimed = rex("rex:session:phone", "local");
+        unclaimed.dir = PathBuf::new();
+        for s in [
+            rex("one", "local"),
+            rex("two", "box"),
+            rex("cold", "local"),
+            rex("three", "local"),
+            plain,
+            spec("bare", "/tmp/b"),
+            unclaimed,
+        ] {
+            let _ = r.add(&s, false);
+        }
+        let got = r.window_sleep(&|id| id != "cold");
+        let panes = |id: &str| vec![id.to_owned(), secondary_id(id)];
+        assert_eq!(
+            got.rex,
+            std::collections::BTreeMap::from([
+                ("box".to_owned(), panes("two")),
+                ("local".to_owned(), [panes("one"), panes("three")].concat()),
+            ])
+        );
+        assert_eq!(got.tabs, ["one", "two", "three"]);
+        assert_eq!(
+            got.commands,
+            [(
+                "plain".to_owned(),
+                PathBuf::from("/tmp/a"),
+                "plain".to_owned(),
+                "suspend {title}".to_owned()
+            )]
+        );
+        assert_eq!(got.stays, ["bare"]);
+        assert_eq!(got.why(), None);
+    }
+
+    #[test]
+    fn window_sleep_includes_a_popped_out_tab() {
+        let mut r = Registry::new(std::ptr::null_mut(), rect());
+        let mut s = spec("out", "/tmp");
+        s.server = Some("local".into());
+        r.add(&s, false).unwrap();
+        r.stand_placeholder("out");
+        assert_eq!(r.window_sleep(&|_| true).tabs, ["out"]);
+    }
+
+    #[test]
+    fn window_sleep_says_why_nothing_sleeps() {
+        let mut r = Registry::new(std::ptr::null_mut(), rect());
+        r.add(&spec("bare", "/tmp"), false).unwrap();
+        assert_eq!(r.window_sleep(&|_| false).why(), Some("nothing is running"));
+        assert_eq!(
+            r.window_sleep(&|_| true).why(),
+            Some("no running tab here has a suspend command")
+        );
     }
 
     #[test]

@@ -594,7 +594,7 @@
       #agents.narrow .a-closed-head { justify-content: center; padding: 4px 0; }
       #agents.narrow .a-closed-head .a-label, #agents.narrow .a-closed-head .a-clear,
       #agents.narrow .a-closed-list { display: none; }
-      /* The sleep confirm (`warden:sleep-confirm`, Sleep Server or a Rex tab's ⏻): over the foot of
+      /* The sleep confirm (`warden:sleep-confirm`: Sleep Server, Sleep All Projects or a Rex tab's ⏻): over the foot of
          the sidebar — the one column a native terminal never covers — at its width (`placeSleepConfirm`). */
       #server-sleep { position: fixed; left: 8px; bottom: 8px; z-index: 20; box-sizing: border-box;
         color: #ffd; background: #4a1f1f; border: 1px solid #6b2a2a; border-radius: 6px;
@@ -626,11 +626,14 @@
         <span id="popout-error-text"></span>
         <button id="popout-error-close" aria-label="Dismiss">×</button>
       </div>
-      <!-- Sleep Server's confirm: every loss by name. Filled by `showServerSleep`. -->
+      <!-- A sleep's confirm: every loss, and every tab that keeps running, by name. Filled by
+           `showSleepConfirm`. -->
       <div id="server-sleep" hidden role="alertdialog" aria-labelledby="server-sleep-head">
         <div id="server-sleep-head" class="ss-head"></div>
-        <div>Ends for good:</div>
+        <div id="server-sleep-ends">Ends for good:</div>
         <ul id="server-sleep-list"></ul>
+        <div id="server-sleep-stay">Keeps running:</div>
+        <ul id="server-sleep-stays"></ul>
         <div class="ss-btns">
           <button id="server-sleep-cancel">Cancel</button>
           <button id="server-sleep-go" class="danger">Sleep</button>
@@ -3181,13 +3184,14 @@
         setAgentList(p.tabId, p);
         agentsLanded(p.tabId);
       });
-      // Rex ▸ Sleep Server, Rex ▸ Update Rex Server, or ⏻ on a Rex tab, with something it can't
-      // bring back or an agent mid-turn (`warden:sleep-confirm`): confirm, listing every loss by
-      // name. Confirming sends those names back (`server_update` for an update, `server_sleep` for
-      // a server, `project_sleep` for a tab); a loss the backend finds that isn't among them asks
-      // again. Cancel does nothing.
+      // Rex ▸ Sleep Server, Rex ▸ Update Rex Server, Window ▸ Sleep All Projects, or ⏻ on a Rex
+      // tab, with something it can't bring back, an agent mid-turn, or a tab it leaves running
+      // (`warden:sleep-confirm`): confirm, listing each by name. Confirming sends those names back
+      // (`server_update` for an update, `server_sleep` for a server, `window_sleep` for a window,
+      // `project_sleep` for a tab); one the backend finds that isn't among them asks again. Cancel
+      // does nothing.
       const SS_KIND = { agent: "agent tab", session: "session", interrupted: "interrupted" };
-      let sleepConfirm = null; // { server, tabId, update, names } while the confirm shows
+      let sleepConfirm = null; // { server, tabId, window, update, names } while the confirm shows
       function placeSleepConfirm() {
         const box = document.getElementById("server-sleep");
         const side = document.getElementById(POPOUT ? "agents" : "sidebar").getBoundingClientRect();
@@ -3196,8 +3200,10 @@
       }
       function showSleepConfirm(p) {
         const losses = p.losses || [];
+        const stays = p.stays || [];
         sleepConfirm = {
-          server: p.server, tabId: p.tabId, update: !!p.update, names: losses.map((l) => l.name),
+          server: p.server, tabId: p.tabId, window: !!p.window, update: !!p.update,
+          names: losses.map((l) => l.name).concat(stays),
         };
         document.getElementById("server-sleep-head").textContent = p.head;
         document.getElementById("server-sleep-go").textContent = p.update ? "Update" : "Sleep";
@@ -3207,6 +3213,13 @@
           li.append(agentEl("span", "ss-name", l.name), agentEl("span", "ss-kind", SS_KIND[l.kind] || l.kind));
           return li;
         }));
+        document.getElementById("server-sleep-stays").replaceChildren(...stays.map((name) => {
+          const li = agentEl("li");
+          li.append(agentEl("span", "ss-name", name));
+          return li;
+        }));
+        document.getElementById("server-sleep-ends").hidden = !losses.length;
+        document.getElementById("server-sleep-stay").hidden = !stays.length;
         placeSleepConfirm();
         document.getElementById("server-sleep").hidden = false;
       }
@@ -3222,12 +3235,13 @@
         if (s.server) {
           agentCall(s.update ? "server_update" : "server_sleep", { server: s.server, accepted: s.names });
         }
+        else if (s.window) agentCall("window_sleep", { accepted: s.names });
         else agentCall("project_sleep", { id: s.tabId, accepted: s.names });
       });
       window.addEventListener("resize", () => { if (sleepConfirm) placeSleepConfirm(); });
       listen("warden:sleep-confirm", (e) => {
         const p = e.payload;
-        if (!forMe(e) || !p || !p.head || !(p.server || p.tabId)) return;
+        if (!forMe(e) || !p || !p.head || !(p.server || p.tabId || p.window)) return;
         showSleepConfirm(p);
       });
 
